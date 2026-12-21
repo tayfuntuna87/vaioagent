@@ -69,6 +69,8 @@ type guiApp struct {
 	bubbles       []*bubblePair
 	bubbleSID     string
 	origBubbleWnd uintptr
+	origRichWnd   uintptr
+	richEdits     map[uintptr]bool
 
 	// Embedded VAIO hero wordmark bitmap.
 	heroBmp uintptr

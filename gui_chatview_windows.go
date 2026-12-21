@@ -91,9 +91,25 @@ func (a *guiApp) createReplyRichEdit(parent uintptr, text string, isErr bool, id
 	)
 	if cls == "EDIT" {
 		procSendMessageW.Call(ed, wmSetFont, a.fBody, 1)
+	} else {
+		procSendMessageW.Call(ed, emSetBkgndColor, 0, colBg)
 	}
 	plain := setRichMarkdown(ed, text, a.st.Zoom, isErr)
-	procSetWindowLongW.Call(ed, ^uintptr(3), bubbleEditCB)
+	if cls == "EDIT" {
+		orig, _, _ := procSetWindowLongW.Call(ed, ^uintptr(3), bubbleEditCB)
+		if a.origBubbleWnd == 0 {
+			a.origBubbleWnd = orig
+		}
+	} else {
+		orig, _, _ := procSetWindowLongW.Call(ed, ^uintptr(3), bubbleEditCB)
+		if a.origRichWnd == 0 {
+			a.origRichWnd = orig
+		}
+		if a.richEdits == nil {
+			a.richEdits = map[uintptr]bool{}
+		}
+		a.richEdits[ed] = true
+	}
 	return ed, plain
 }
 
@@ -103,6 +119,7 @@ func (a *guiApp) clearBubbles() {
 			procDestroyWindow.Call(b.userEdit)
 		}
 		if b.replyEdit != 0 {
+			delete(a.richEdits, b.replyEdit)
 			procDestroyWindow.Call(b.replyEdit)
 		}
 	}
@@ -655,6 +672,10 @@ func bubbleEditWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr
 			if wParam == 1 {
 				return 0
 			}
+		}
+		if a.richEdits[hwnd] && a.origRichWnd != 0 {
+			r, _, _ := procCallWindowProcW.Call(a.origRichWnd, hwnd, uintptr(msg), wParam, lParam)
+			return r
 		}
 		if a.origBubbleWnd != 0 {
 			r, _, _ := procCallWindowProcW.Call(a.origBubbleWnd, hwnd, uintptr(msg), wParam, lParam)
