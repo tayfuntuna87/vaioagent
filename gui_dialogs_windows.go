@@ -348,20 +348,20 @@ func (a *guiApp) openSettingsDialog() {
 	}
 
 	wa := a.activeWorkArea()
-	// Smart adaptive sizing tailored to wide/compact screens like 1600x768.
-	dlgW := wa.w() * 72 / 100
+	// Spacious adaptive sizing tailored to wide/short screens like Sony Vaio P 1600x768.
+	dlgW := wa.w() * 82 / 100
 	if dlgW < 760 {
-		dlgW = wa.w() - 48
+		dlgW = wa.w() - 32
 	}
-	if dlgW > 1120 {
-		dlgW = 1120
+	if dlgW > 1180 {
+		dlgW = 1180
 	}
-	dlgH := wa.h() * 78 / 100
-	if dlgH < 460 {
-		dlgH = wa.h() - 40
+	dlgH := wa.h() * 92 / 100
+	if dlgH < 500 {
+		dlgH = wa.h() - 24
 	}
-	if dlgH > 680 {
-		dlgH = 680
+	if dlgH > 720 {
+		dlgH = 720
 	}
 
 	a.runModalRect("Settings • Vaio Agent v"+appVersion, dlgW, dlgH, func(m *modalState) {
@@ -375,113 +375,201 @@ func (a *guiApp) openSettingsDialog() {
 		procSendMessageW.Call(edKey, emSetCueBanner, 1, uintptr(unsafe.Pointer(u16("OpenCode Go API key"))))
 		procSetFocus.Call(edKey)
 
-		computeCols := func(cr winRect, s func(int) int32) (pad, gap, colW, lX, rX int32) {
-			pad = s(22)
-			gap = s(24)
-			colW = (cr.w() - pad*2 - gap) / 2
-			lX = pad
-			rX = pad + colW + gap
-			return
+		type sLayout struct {
+			pad, gap, colW, lX, rX   int32
+			btnH, editH, innerPad    int32
+			footerY                  int32
+			c1, c2, c3, c4, c5, c6   winRect
+			keyEditRC, modelEditRC   winRect
+			listBtnRC, noteEditRC    winRect
+			zoomLblRC, zoomMinRC     winRect
+			zoomResetRC, zoomPlusRC  winRect
+			stepLblRC, stepDecRC     winRect
+			stepIncRC, sideBtnRC     winRect
+			cwdTxtRC, cwdBtnRC       winRect
+			saveKeyRC, delKeyRC      winRect
+			closeBtnRC, saveAllBtnRC winRect
+		}
+
+		// Single source of truth for BOTH paintFn and layoutFn.
+		// Every card is strictly partitioned from cr.h() so elements NEVER overlap at any zoom or resolution!
+		calcLayout := func(cr winRect, s func(int) int32) sLayout {
+			var l sLayout
+			l.pad = 20
+			l.gap = 18
+			l.innerPad = 14
+			l.colW = (cr.w() - l.pad*2 - l.gap) / 2
+			l.lX = l.pad
+			l.rX = l.pad + l.colW + l.gap
+
+			l.btnH = s(32)
+			if l.btnH < 30 {
+				l.btnH = 30
+			}
+			if l.btnH > 40 {
+				l.btnH = 40
+			}
+			l.editH = s(30)
+			if l.editH < 28 {
+				l.editH = 28
+			}
+			if l.editH > 38 {
+				l.editH = 38
+			}
+
+			footerH := l.btnH + 18
+			l.footerY = cr.Bottom - footerH
+			topY := int32(14)
+			cardGap := int32(12)
+			availH := l.footerY - topY - 12 - cardGap*2
+
+			// Left column: 3 stacked cards
+			c1H := availH * 36 / 100
+			c2H := availH * 22 / 100
+			c3H := availH - c1H - c2H
+			l.c1 = winRect{l.lX, topY, l.lX + l.colW, topY + c1H}
+			l.c2 = winRect{l.lX, l.c1.Bottom + cardGap, l.lX + l.colW, l.c1.Bottom + cardGap + c2H}
+			l.c3 = winRect{l.lX, l.c2.Bottom + cardGap, l.lX + l.colW, l.c2.Bottom + cardGap + c3H}
+
+			// Right column: 3 stacked cards
+			c4H := availH * 36 / 100
+			c5H := availH * 20 / 100
+			c6H := availH - c4H - c5H
+			l.c4 = winRect{l.rX, topY, l.rX + l.colW, topY + c4H}
+			l.c5 = winRect{l.rX, l.c4.Bottom + cardGap, l.rX + l.colW, l.c4.Bottom + cardGap + c5H}
+			l.c6 = winRect{l.rX, l.c5.Bottom + cardGap, l.rX + l.colW, l.c5.Bottom + cardGap + c6H}
+
+			// Card 1 controls: API key + Save/Remove anchored inside bottom of c1
+			l.saveKeyRC = winRect{l.c1.Left + l.innerPad, l.c1.Bottom - l.innerPad - l.btnH, l.c1.Left + l.innerPad + 136, l.c1.Bottom - l.innerPad}
+			l.delKeyRC = winRect{l.saveKeyRC.Right + 10, l.saveKeyRC.Top, l.saveKeyRC.Right + 114, l.saveKeyRC.Bottom}
+			l.keyEditRC = winRect{l.c1.Left + l.innerPad, l.saveKeyRC.Top - 10 - l.editH, l.c1.Right - l.innerPad, l.saveKeyRC.Top - 10}
+
+			// Card 2 controls: Model ID + List anchored vertically inside c2
+			mY := l.c2.Bottom - l.innerPad - l.editH
+			listW := int32(84)
+			l.listBtnRC = winRect{l.c2.Right - l.innerPad - listW, mY, l.c2.Right - l.innerPad, mY + l.editH}
+			l.modelEditRC = winRect{l.c2.Left + l.innerPad, mY, l.listBtnRC.Left - 10, mY + l.editH}
+
+			// Card 4 controls: UI Scale / Max Steps / Sidebar evenly spaced inside c4
+			rowTop := l.c4.Top + 40
+			rowSpan := l.c4.Bottom - 12 - rowTop
+			rowStep := rowSpan / 3
+			lblW := int32(138)
+			r1Y := rowTop + (rowStep-l.btnH)/2
+			l.zoomLblRC = winRect{l.c4.Left + l.innerPad, r1Y, l.c4.Left + l.innerPad + lblW, r1Y + l.btnH}
+			bx := l.zoomLblRC.Right + 6
+			l.zoomMinRC = winRect{bx, r1Y, bx + 48, r1Y + l.btnH}
+			l.zoomResetRC = winRect{l.zoomMinRC.Right + 8, r1Y, l.zoomMinRC.Right + 68, r1Y + l.btnH}
+			l.zoomPlusRC = winRect{l.zoomResetRC.Right + 8, r1Y, l.zoomResetRC.Right + 56, r1Y + l.btnH}
+
+			r2Y := rowTop + rowStep + (rowStep-l.btnH)/2
+			l.stepLblRC = winRect{l.c4.Left + l.innerPad, r2Y, l.c4.Left + l.innerPad + lblW, r2Y + l.btnH}
+			l.stepDecRC = winRect{bx, r2Y, bx + 48, r2Y + l.btnH}
+			l.stepIncRC = winRect{l.stepDecRC.Right + 8, r2Y, l.stepDecRC.Right + 56, r2Y + l.btnH}
+
+			r3Y := rowTop + rowStep*2 + (rowStep-l.btnH)/2
+			l.sideBtnRC = winRect{l.c4.Left + l.innerPad, r3Y, l.c4.Left + l.innerPad + 186, r3Y + l.btnH}
+
+			// Card 5 controls: Working Folder + Change
+			chW := int32(104)
+			fY := l.c5.Bottom - l.innerPad - l.btnH
+			l.cwdBtnRC = winRect{l.c5.Right - l.innerPad - chW, fY, l.c5.Right - l.innerPad, fY + l.btnH}
+			l.cwdTxtRC = winRect{l.c5.Left + l.innerPad, fY, l.cwdBtnRC.Left - 10, fY + l.btnH}
+
+			// Card 6 controls: Memory multiline EDIT fills card cleanly
+			l.noteEditRC = winRect{l.c6.Left + l.innerPad, l.c6.Top + 36, l.c6.Right - l.innerPad, l.c6.Bottom - 12}
+
+			// Bottom action bar (strictly below all cards!)
+			abY := l.footerY + (footerH-l.btnH)/2
+			l.closeBtnRC = winRect{l.pad, abY, l.pad + 110, abY + l.btnH}
+			l.saveAllBtnRC = winRect{cr.Right - l.pad - 160, abY, cr.Right - l.pad, abY + l.btnH}
+			return l
 		}
 
 		// Live reposition of all native EDIT controls whenever window resizes or zoom changes!
 		m.layoutFn = func(m *modalState, cr winRect, s func(int) int32) {
-			_, _, colW, lX, rX := computeCols(cr, s)
-			editH := s(32)
-			// Left column: API key + Model ID
-			procMoveWindow.Call(edKey, uintptr(lX+s(12)), uintptr(s(108)), uintptr(colW-s(24)), uintptr(editH), 1)
-			listBtnW := s(88)
-			procMoveWindow.Call(edModel, uintptr(lX+s(12)), uintptr(s(242)), uintptr(colW-s(24)-listBtnW-s(8)), uintptr(editH), 1)
-			// Right column: Memory / system note (expands dynamically to fill card height)
-			noteTop := s(322)
-			noteH := cr.Bottom - s(66) - noteTop
-			if noteH < s(64) {
-				noteH = s(64)
-			}
-			procMoveWindow.Call(edNote, uintptr(rX+s(12)), uintptr(noteTop), uintptr(colW-s(24)), uintptr(noteH), 1)
+			l := calcLayout(cr, s)
+			procMoveWindow.Call(edKey, uintptr(l.keyEditRC.Left), uintptr(l.keyEditRC.Top), uintptr(l.keyEditRC.w()), uintptr(l.keyEditRC.h()), 1)
+			procMoveWindow.Call(edModel, uintptr(l.modelEditRC.Left), uintptr(l.modelEditRC.Top), uintptr(l.modelEditRC.w()), uintptr(l.modelEditRC.h()), 1)
+			procMoveWindow.Call(edNote, uintptr(l.noteEditRC.Left), uintptr(l.noteEditRC.Top), uintptr(l.noteEditRC.w()), uintptr(l.noteEditRC.h()), 1)
 		}
 
 		m.paintFn = func(m *modalState, hdc uintptr, cr winRect, s func(int) int32) {
-			pad, _, colW, lX, rX := computeCols(cr, s)
-			btnH := s(34)
+			l := calcLayout(cr, s)
 
-			// ---- LEFT COLUMN ----
 			// Card 1: OpenCode Go API Key
-			c1 := winRect{lX, s(18), lX + colW, s(196)}
-			drawRoundBox(hdc, c1, s(10), colBg, colLine)
-			drawStr(hdc, m.app.fBold, colPurple, "OpenCode Go • API Key", winRect{lX + s(12), s(30), lX + colW - s(12), s(56)}, dtLeft|dtVCenter|dtSingleLine)
-			drawStr(hdc, m.app.fSmall, colDim, keyStatus, winRect{lX + s(12), s(58), lX + colW - s(12), s(102)}, dtLeft|dtWordBreak)
-			m.drawButton(hdc, winRect{lX + s(12), s(150), lX + s(156), s(150) + btnH}, "Save key", "save_key", 0, true, s)
+			drawRoundBox(hdc, l.c1, 10, colBg, colLine)
+			drawStr(hdc, m.app.fBold, colPurple, "OpenCode Go • API Key", winRect{l.c1.Left + l.innerPad, l.c1.Top + 10, l.c1.Right - l.innerPad, l.c1.Top + 34}, dtLeft|dtVCenter|dtSingleLine)
+			drawStr(hdc, m.app.fSmall, colDim, keyStatus, winRect{l.c1.Left + l.innerPad, l.c1.Top + 36, l.c1.Right - l.innerPad, l.keyEditRC.Top - 6}, dtLeft|dtWordBreak)
+			m.drawButton(hdc, l.saveKeyRC, "Save key", "save_key", 0, true, s)
 			if a.st.Ready {
-				m.drawButton(hdc, winRect{lX + s(166), s(150), lX + s(276), s(150) + btnH}, "Remove", "del_key", 0, false, s)
+				m.drawButton(hdc, l.delKeyRC, "Remove", "del_key", 0, false, s)
 			}
 
 			// Card 2: Model selection
-			c2 := winRect{lX, s(208), lX + colW, s(292)}
-			drawRoundBox(hdc, c2, s(10), colBg, colLine)
-			drawStr(hdc, m.app.fBold, colText, "Model ID (custom model supported)", winRect{lX + s(12), s(216), lX + colW - s(12), s(240)}, dtLeft|dtVCenter|dtSingleLine)
-			listBtnW := s(88)
-			m.drawButton(hdc, winRect{lX + colW - s(12) - listBtnW, s(242), lX + colW - s(12), s(242) + s(32)}, "List ▾", "pick_model", 0, false, s)
+			drawRoundBox(hdc, l.c2, 10, colBg, colLine)
+			drawStr(hdc, m.app.fBold, colText, "Model ID (custom model supported)", winRect{l.c2.Left + l.innerPad, l.c2.Top + 10, l.c2.Right - l.innerPad, l.modelEditRC.Top - 6}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+			m.drawButton(hdc, l.listBtnRC, "List ▾", "pick_model", 0, false, s)
 
-			// Card 3: Tools toggle
-			c3Bottom := cr.Bottom - s(60)
-			if c3Bottom < s(410) {
-				c3Bottom = s(410)
+			// Card 3: Agent Tools (2x2 grid sized strictly inside c3!)
+			drawRoundBox(hdc, l.c3, 10, colBg, colLine)
+			drawStr(hdc, m.app.fBold, colText, "Agent Tools (enable / disable)", winRect{l.c3.Left + l.innerPad, l.c3.Top + 10, l.c3.Right - l.innerPad, l.c3.Top + 34}, dtLeft|dtVCenter|dtSingleLine)
+			tTop := l.c3.Top + 40
+			tAvailH := l.c3.Bottom - 12 - tTop
+			tGap := int32(10)
+			tBtnH := (tAvailH - tGap) / 2
+			if tBtnH > 46 {
+				tBtnH = 46
 			}
-			c3 := winRect{lX, s(304), lX + colW, c3Bottom}
-			drawRoundBox(hdc, c3, s(10), colBg, colLine)
-			drawStr(hdc, m.app.fBold, colText, "Agent Tools (enable / disable)", winRect{lX + s(12), s(314), lX + colW - s(12), s(338)}, dtLeft|dtVCenter|dtSingleLine)
-			halfW := (colW - s(32)) / 2
+			if tBtnH < 26 {
+				tBtnH = 26
+			}
+			halfW := (l.c3.w() - l.innerPad*2 - 10) / 2
 			for i, name := range defaultTools {
 				row := int32(i / 2)
 				col := int32(i % 2)
-				bx := lX + s(12) + col*(halfW+s(8))
-				by := s(346) + row*(btnH+s(10))
+				bx := l.c3.Left + l.innerPad + col*(halfW+10)
+				by := tTop + row*(tBtnH+tGap)
 				on := !a.st.Disabled[name]
 				lbl := "✓ " + name
 				if !on {
 					lbl = "✕ " + name
 				}
-				m.drawButton(hdc, winRect{bx, by, bx + halfW, by + btnH}, lbl, "toggle_tool", i, on, s)
+				m.drawButton(hdc, winRect{bx, by, bx + halfW, by + tBtnH}, lbl, "toggle_tool", i, on, s)
 			}
 
-			// ---- RIGHT COLUMN ----
-			// Card 4: Appearance, Zoom, Max Steps, Sidebar
-			c4 := winRect{rX, s(18), rX + colW, s(196)}
-			drawRoundBox(hdc, c4, s(10), colBg, colLine)
-			drawStr(hdc, m.app.fBold, colPurple, "Appearance & Limits", winRect{rX + s(12), s(30), rX + colW - s(12), s(56)}, dtLeft|dtVCenter|dtSingleLine)
+			// Card 4: Appearance & Limits
+			drawRoundBox(hdc, l.c4, 10, colBg, colLine)
+			drawStr(hdc, m.app.fBold, colPurple, "Appearance & Limits", winRect{l.c4.Left + l.innerPad, l.c4.Top + 10, l.c4.Right - l.innerPad, l.c4.Top + 34}, dtLeft|dtVCenter|dtSingleLine)
+			drawStr(hdc, m.app.fSmall, colText, fmt.Sprintf("UI Scale: %d%%", a.st.Zoom), l.zoomLblRC, dtLeft|dtVCenter|dtSingleLine)
+			m.drawButton(hdc, l.zoomMinRC, "A−", "zoom_out", 0, false, s)
+			m.drawButton(hdc, l.zoomResetRC, "100%", "zoom_reset", 0, false, s)
+			m.drawButton(hdc, l.zoomPlusRC, "A+", "zoom_in", 0, false, s)
 
-			drawStr(hdc, m.app.fSmall, colText, fmt.Sprintf("UI Scale: %d%%", a.st.Zoom), winRect{rX + s(12), s(64), rX + s(140), s(64) + btnH}, dtLeft|dtVCenter|dtSingleLine)
-			m.drawButton(hdc, winRect{rX + s(144), s(64), rX + s(194), s(64) + btnH}, "A−", "zoom_out", 0, false, s)
-			m.drawButton(hdc, winRect{rX + s(202), s(64), rX + s(262), s(64) + btnH}, "100%", "zoom_reset", 0, false, s)
-			m.drawButton(hdc, winRect{rX + s(270), s(64), rX + s(320), s(64) + btnH}, "A+", "zoom_in", 0, false, s)
-
-			drawStr(hdc, m.app.fSmall, colText, fmt.Sprintf("Max steps: %d", a.st.MaxSteps), winRect{rX + s(12), s(108), rX + s(140), s(108) + btnH}, dtLeft|dtVCenter|dtSingleLine)
-			m.drawButton(hdc, winRect{rX + s(144), s(108), rX + s(194), s(108) + btnH}, "−5", "steps_dec", 0, false, s)
-			m.drawButton(hdc, winRect{rX + s(202), s(108), rX + s(252), s(108) + btnH}, "+5", "steps_inc", 0, false, s)
+			drawStr(hdc, m.app.fSmall, colText, fmt.Sprintf("Max steps: %d", a.st.MaxSteps), l.stepLblRC, dtLeft|dtVCenter|dtSingleLine)
+			m.drawButton(hdc, l.stepDecRC, "−5", "steps_dec", 0, false, s)
+			m.drawButton(hdc, l.stepIncRC, "+5", "steps_inc", 0, false, s)
 
 			sideLbl := "Sidebar: Visible"
 			if !a.st.Sidebar {
 				sideLbl = "Sidebar: Hidden"
 			}
-			m.drawButton(hdc, winRect{rX + s(12), s(150), rX + s(180), s(150) + btnH}, sideLbl, "toggle_side", 0, false, s)
+			m.drawButton(hdc, l.sideBtnRC, sideLbl, "toggle_side", 0, false, s)
 
-			// Card 5: Working directory
-			c5 := winRect{rX, s(208), rX + colW, s(280)}
-			drawRoundBox(hdc, c5, s(10), colBg, colLine)
-			drawStr(hdc, m.app.fBold, colText, "Working Folder", winRect{rX + s(12), s(216), rX + s(160), s(238)}, dtLeft|dtVCenter|dtSingleLine)
-			drawStr(hdc, m.app.fSmall, colDim, a.st.CWD, winRect{rX + s(12), s(242), rX + colW - s(128), s(272)}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-			m.drawButton(hdc, winRect{rX + colW - s(116), s(236), rX + colW - s(12), s(236) + btnH}, "Change…", "pick_cwd", 0, false, s)
+			// Card 5: Working Folder
+			drawRoundBox(hdc, l.c5, 10, colBg, colLine)
+			drawStr(hdc, m.app.fBold, colText, "Working Folder", winRect{l.c5.Left + l.innerPad, l.c5.Top + 10, l.c5.Right - l.innerPad, l.cwdBtnRC.Top - 4}, dtLeft|dtVCenter|dtSingleLine)
+			drawStr(hdc, m.app.fSmall, colDim, a.st.CWD, l.cwdTxtRC, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+			m.drawButton(hdc, l.cwdBtnRC, "Change…", "pick_cwd", 0, false, s)
 
-			// Card 6: Memory / local note
-			c6 := winRect{rX, s(292), rX + colW, cr.Bottom - s(58)}
-			drawRoundBox(hdc, c6, s(10), colBg, colLine)
-			drawStr(hdc, m.app.fBold, colText, "Memory / Local Note (added to system prompt)", winRect{rX + s(12), s(298), rX + colW - s(12), s(320)}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+			// Card 6: Memory / Local Note
+			drawRoundBox(hdc, l.c6, 10, colBg, colLine)
+			drawStr(hdc, m.app.fBold, colText, "Memory / Local Note (system prompt)", winRect{l.c6.Left + l.innerPad, l.c6.Top + 10, l.c6.Right - l.innerPad, l.c6.Top + 32}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 
-			// Bottom action bar
-			drawHLine(hdc, pad, cr.Right-pad, cr.Bottom-s(50), colLine)
-			m.drawButton(hdc, winRect{cr.Right - pad - s(160), cr.Bottom - s(42), cr.Right - pad, cr.Bottom - s(42) + btnH}, "Save & Close", "save_all", 0, true, s)
-			m.drawButton(hdc, winRect{pad, cr.Bottom - s(42), pad + s(110), cr.Bottom - s(42) + btnH}, "Close", "close", 0, false, s)
+			// Bottom action bar (strictly below all cards!)
+			drawHLine(hdc, l.pad, cr.Right-l.pad, l.footerY, colLine)
+			m.drawButton(hdc, l.saveAllBtnRC, "Save & Close", "save_all", 0, true, s)
+			m.drawButton(hdc, l.closeBtnRC, "Close", "close", 0, false, s)
 		}
 
 		saveKeyInput := func(requireNonEmpty bool) bool {
