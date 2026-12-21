@@ -1,0 +1,1 @@
+{"name":"vaio-ui","private":true,"scripts":{"build":"node live.cjs"},"dependencies":{"lucide":"1.94.0"}}

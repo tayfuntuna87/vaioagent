@@ -1,0 +1,456 @@
+//go:build windows
+
+package main
+
+import (
+	"fmt"
+	"strings"
+	"unsafe"
+)
+
+type bubblePair struct {
+	userEdit  uintptr
+	replyEdit uintptr
+	userTxt   string
+	replyTxt  string
+	replyErr  bool
+	userRC    winRect
+	replyRC   winRect
+	hdrY      int32
+	callsTxt  string
+	callsY    int32
+}
+
+var (
+	chatViewCB   uintptr
+	bubbleEditCB uintptr
+	colUserBord  = rgb(72, 64, 95)
+	colDivider   = rgb(30, 28, 41)
+	colScrollBar = rgb(78, 74, 96)
+)
+
+func toCRLF(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\n", "\r\n")
+}
+
+func (a *guiApp) registerChatViewClass() {
+	if chatViewCB == 0 {
+		chatViewCB = syscallNewCallbackSafe(chatViewWndProc)
+	}
+	if bubbleEditCB == 0 {
+		bubbleEditCB = syscallNewCallbackSafe(bubbleEditWndProc)
+	}
+	cursorH, _, _ := procLoadCursorW.Call(0, idcArrow)
+	wc := wndClassExW{
+		CbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
+		Style:         csHRedraw | csVRedraw,
+		LpfnWndProc:   chatViewCB,
+		HInstance:     a.hInst,
+		HCursor:       cursorH,
+		HbrBackground: 0,
+		LpszClassName: u16("VaioAgentChatView"),
+	}
+	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+}
+
+func (a *guiApp) createBubbleEdit(parent uintptr, text string, id int) uintptr {
+	ed, _, _ := procCreateWindowExW.Call(
+		0,
+		uintptr(unsafe.Pointer(u16("EDIT"))),
+		uintptr(unsafe.Pointer(u16(toCRLF(text)))),
+		wsChild|wsVisible|esMultiline|esReadOnly,
+		0, 0, 100, 20,
+		parent, uintptr(id), a.hInst, 0,
+	)
+	procSendMessageW.Call(ed, wmSetFont, a.fBody, 1)
+	orig, _, _ := procSetWindowLongW.Call(ed, ^uintptr(3), bubbleEditCB)
+	if a.origBubbleWnd == 0 {
+		a.origBubbleWnd = orig
+	}
+	return ed
+}
+
+func (a *guiApp) clearBubbles() {
+	for _, b := range a.bubbles {
+		if b.userEdit != 0 {
+			procDestroyWindow.Call(b.userEdit)
+		}
+		if b.replyEdit != 0 {
+			procDestroyWindow.Call(b.replyEdit)
+		}
+	}
+	a.bubbles = nil
+	a.bubbleSID = ""
+}
+
+func (a *guiApp) updateBubbleFonts() {
+	for _, b := range a.bubbles {
+		if b.userEdit != 0 {
+			procSendMessageW.Call(b.userEdit, wmSetFont, a.fBody, 1)
+		}
+		if b.replyEdit != 0 {
+			procSendMessageW.Call(b.replyEdit, wmSetFont, a.fBody, 1)
+		}
+	}
+}
+
+func (a *guiApp) syncBubbles(scrollBottom bool) {
+	if a.chat == 0 {
+		return
+	}
+	cur := a.st.current()
+	if len(cur.Log) == 0 {
+		procShowWindow.Call(a.chat, swHide)
+		if len(a.bubbles) > 0 {
+			a.clearBubbles()
+		}
+		a.scrollY = 0
+		a.contentH = 0
+		return
+	}
+	procShowWindow.Call(a.chat, swShow)
+
+	if a.bubbleSID != cur.SID || len(a.bubbles) > len(cur.Log) {
+		a.clearBubbles()
+		a.bubbleSID = cur.SID
+	}
+	changed := false
+	for i := 0; i < len(cur.Log); i++ {
+		m := cur.Log[i]
+		uTxt := toCRLF(m.User)
+		rTxt := toCRLF(m.Reply)
+		if i >= len(a.bubbles) {
+			bp := &bubblePair{
+				userEdit:  a.createBubbleEdit(a.chat, m.User, 5000+i*2),
+				replyEdit: a.createBubbleEdit(a.chat, m.Reply, 5001+i*2),
+				userTxt:   uTxt,
+				replyTxt:  rTxt,
+				replyErr:  m.Err,
+				callsTxt:  strings.Join(m.Calls, " → "),
+			}
+			a.bubbles = append(a.bubbles, bp)
+			changed = true
+		} else {
+			bp := a.bubbles[i]
+			if bp.userTxt != uTxt {
+				bp.userTxt = uTxt
+				setWindowText(bp.userEdit, uTxt)
+				changed = true
+			}
+			if bp.replyTxt != rTxt {
+				bp.replyTxt = rTxt
+				setWindowText(bp.replyEdit, rTxt)
+				changed = true
+			}
+			bp.replyErr = m.Err
+			bp.callsTxt = strings.Join(m.Calls, " → ")
+		}
+	}
+	a.layoutBubbles(scrollBottom && changed)
+	procInvalidateRect.Call(a.chat, 0, 0)
+}
+
+func (a *guiApp) measureBubbleTextH(hdc uintptr, text string, width int32) int32 {
+	if width <= 8 {
+		return int32(a.st.scale(24))
+	}
+	h := measureStrHeight(hdc, a.fBody, text, width)
+	// Add generous breathing room so Win32 EDIT line leading never clips the last line.
+	lines := strings.Count(text, "\n") + 1
+	extra := int32(lines * a.st.scale(2))
+	if extra < int32(a.st.scale(6)) {
+		extra = int32(a.st.scale(6))
+	}
+	if extra > int32(a.st.scale(32)) {
+		extra = int32(a.st.scale(32))
+	}
+	minH := int32(a.st.scale(22))
+	if h+extra < minH {
+		return minH
+	}
+	return h + extra
+}
+
+func (a *guiApp) layoutBubbles(scrollBottom bool) {
+	if a.chat == 0 || len(a.bubbles) == 0 {
+		return
+	}
+	var cr winRect
+	procGetClientRect.Call(a.chat, uintptr(unsafe.Pointer(&cr)))
+	if cr.w() <= 20 || cr.h() <= 10 {
+		return
+	}
+	s := func(v int) int32 { return int32(a.st.scale(v)) }
+
+	hdc, _, _ := procCreateCompatDC.Call(0)
+	defer procDeleteDC.Call(hdc)
+
+	maxW := cr.w() - s(40)
+	capW := s(900)
+	if a.focusMode {
+		capW = cr.w() - s(64)
+		if capW > s(1240) {
+			capW = s(1240)
+		}
+	}
+	if maxW > capW {
+		maxW = capW
+	}
+	if maxW < s(180) {
+		maxW = cr.w() - s(16)
+	}
+	baseX := (cr.w() - maxW) / 2
+
+	// First pass: calculate total height for accurate scroll clamping.
+	y := s(16)
+	for i, bp := range a.bubbles {
+		if i > 0 {
+			y += s(20)
+		}
+		uMaxW := maxW * 78 / 100
+		if uMaxW < s(120) {
+			uMaxW = maxW
+		}
+		// Compute tight bubble width for short user messages!
+		lines := strings.Split(strings.ReplaceAll(bp.userTxt, "\r\n", "\n"), "\n")
+		maxLineW := int32(0)
+		for _, ln := range lines {
+			lw := measureStrWidth(hdc, a.fBody, ln)
+			if lw > maxLineW {
+				maxLineW = lw
+			}
+		}
+		uW := maxLineW + s(32)
+		if uW > uMaxW {
+			uW = uMaxW
+		}
+		if uW < s(72) {
+			uW = s(72)
+		}
+		uTextH := a.measureBubbleTextH(hdc, bp.userTxt, uW-s(28))
+		uBoxH := uTextH + s(18)
+		uBoxX := baseX + maxW - uW
+		bp.userRC = winRect{uBoxX, y, uBoxX + uW, y + uBoxH}
+		y += uBoxH + s(14)
+
+		bp.hdrY = y
+		y += s(24)
+
+		if bp.callsTxt != "" {
+			bp.callsY = y
+			y += s(22)
+		} else {
+			bp.callsY = -1
+		}
+
+		rW := maxW - s(8)
+		rTextH := a.measureBubbleTextH(hdc, bp.replyTxt, rW)
+		bp.replyRC = winRect{baseX, y, baseX + rW, y + rTextH}
+		y += rTextH + s(14)
+	}
+	y += s(12)
+	a.contentH = y
+	maxScroll := a.contentH - cr.h()
+	if maxScroll < 0 {
+		maxScroll = 0
+	}
+	if scrollBottom {
+		a.scrollY = maxScroll
+	}
+	if a.scrollY > maxScroll {
+		a.scrollY = maxScroll
+	}
+	if a.scrollY < 0 {
+		a.scrollY = 0
+	}
+
+	// Second pass: place child EDIT controls at scrolled coordinates.
+	for _, bp := range a.bubbles {
+		ur := bp.userRC
+		ux := ur.Left + s(14)
+		uy := ur.Top + s(9) - a.scrollY
+		uw := ur.w() - s(28)
+		uh := ur.h() - s(18)
+		procMoveWindow.Call(bp.userEdit, uintptr(ux), uintptr(uy), uintptr(uw), uintptr(uh), 1)
+
+		rr := bp.replyRC
+		rx := rr.Left
+		ry := rr.Top - a.scrollY
+		procMoveWindow.Call(bp.replyEdit, uintptr(rx), uintptr(ry), uintptr(rr.w()), uintptr(rr.h()), 1)
+	}
+}
+
+func (a *guiApp) paintChatView(hdc uintptr, cr winRect) {
+	s := func(v int) int32 { return int32(a.st.scale(v)) }
+	fillSolid(hdc, cr, colBg)
+
+	cur := a.st.current()
+	for i, bp := range a.bubbles {
+		if i >= len(cur.Log) {
+			break
+		}
+		m := cur.Log[i]
+
+		// Subtle divider between turns
+		if i > 0 {
+			divY := bp.userRC.Top - s(11) - a.scrollY
+			if divY >= 0 && divY <= cr.Bottom {
+				drawHLine(hdc, bp.replyRC.Left, bp.userRC.Right, divY, colDivider)
+			}
+		}
+
+		// User message rounded bubble (right-aligned dark purple card)
+		ur := winRect{bp.userRC.Left, bp.userRC.Top - a.scrollY, bp.userRC.Right, bp.userRC.Bottom - a.scrollY}
+		if ur.Bottom >= 0 && ur.Top <= cr.Bottom {
+			drawRoundBox(hdc, ur, s(12), colCard, colUserBord)
+		}
+
+		// Assistant header: purple Vaio + dim agent metadata
+		hy := bp.hdrY - a.scrollY
+		if hy+s(22) >= 0 && hy <= cr.Bottom {
+			drawStr(hdc, a.fBold, colPurple, "Vaio", winRect{bp.replyRC.Left, hy, bp.replyRC.Right, hy + s(20)}, dtLeft|dtVCenter|dtSingleLine)
+			vw := measureStrWidth(hdc, a.fBold, "Vaio")
+			sub := fmt.Sprintf("  ·  %s  ·  OpenCode Go", m.Agent)
+			drawStr(hdc, a.fSmall, colDim, sub, winRect{bp.replyRC.Left + vw, hy, bp.replyRC.Right, hy + s(20)}, dtLeft|dtVCenter|dtSingleLine)
+		}
+
+		// Tool call pills line
+		if bp.callsY >= 0 && bp.callsTxt != "" {
+			cy := bp.callsY - a.scrollY
+			if cy+s(20) >= 0 && cy <= cr.Bottom {
+				drawStr(hdc, a.fMono, colPurpleHi, "Tools: "+bp.callsTxt, winRect{bp.replyRC.Left, cy, bp.replyRC.Right, cy + s(18)}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+			}
+		}
+	}
+
+	// Sleek dark scrollbar pill on the right edge (no ugly gray Windows scrollbar!)
+	maxScroll := a.contentH - cr.h()
+	if maxScroll > 0 {
+		barW := s(6)
+		trackH := cr.h() - s(16)
+		thumbH := trackH * cr.h() / a.contentH
+		if thumbH < s(28) {
+			thumbH = s(28)
+		}
+		thumbY := s(8) + (trackH-thumbH)*a.scrollY/maxScroll
+		thumbRC := winRect{cr.Right - barW - s(4), thumbY, cr.Right - s(4), thumbY + thumbH}
+		drawRoundBox(hdc, thumbRC, barW/2, colScrollBar, 0xFFFFFFFF)
+	}
+}
+
+func (a *guiApp) scrollChatBy(delta int32) {
+	if a.chat == 0 || len(a.bubbles) == 0 {
+		return
+	}
+	var cr winRect
+	procGetClientRect.Call(a.chat, uintptr(unsafe.Pointer(&cr)))
+	maxScroll := a.contentH - cr.h()
+	if maxScroll < 0 {
+		maxScroll = 0
+	}
+	next := a.scrollY + delta
+	if next < 0 {
+		next = 0
+	}
+	if next > maxScroll {
+		next = maxScroll
+	}
+	if next != a.scrollY {
+		a.scrollY = next
+		a.layoutBubbles(false)
+		procInvalidateRect.Call(a.chat, 0, 0)
+	}
+}
+
+func chatViewWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
+	a := theGUI
+	if a == nil {
+		r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
+		return r
+	}
+	switch msg {
+	case wmEraseBkgnd:
+		return 1
+
+	case wmPaint:
+		var ps paintStruct
+		hdc, _, _ := procBeginPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+		var cr winRect
+		procGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&cr)))
+		memDC, _, _ := procCreateCompatDC.Call(hdc)
+		memBmp, _, _ := procCreateCompatBmp.Call(hdc, uintptr(cr.w()), uintptr(cr.h()))
+		oldBmp, _, _ := procSelectObject.Call(memDC, memBmp)
+		a.paintChatView(memDC, cr)
+		procBitBlt.Call(hdc, 0, 0, uintptr(cr.w()), uintptr(cr.h()), memDC, 0, 0, srcCopy)
+		procSelectObject.Call(memDC, oldBmp)
+		procDeleteObject.Call(memBmp)
+		procDeleteDC.Call(memDC)
+		procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+		return 0
+
+	case wmCtlColorStatic:
+		for _, bp := range a.bubbles {
+			if lParam == bp.userEdit {
+				procSetTextColor.Call(wParam, colText)
+				procSetBkColor.Call(wParam, colCard)
+				return a.brCard
+			}
+			if lParam == bp.replyEdit {
+				if bp.replyErr {
+					procSetTextColor.Call(wParam, colRed)
+				} else {
+					procSetTextColor.Call(wParam, colText)
+				}
+				procSetBkColor.Call(wParam, colBg)
+				return a.brBg
+			}
+		}
+
+	case wmMouseWheel:
+		delta := hiWord(wParam)
+		a.scrollChatBy(-delta * int32(a.st.scale(48)) / 120)
+		return 0
+
+	case wmRButtonUp:
+		x, y := loWord(lParam), hiWord(lParam)
+		a.showChatContextMenu(x, y)
+		return 0
+
+	case wmKeyDown:
+		if a.handleShortcut(wParam) {
+			return 0
+		}
+	}
+	r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
+	return r
+}
+
+func bubbleEditWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
+	a := theGUI
+	if a != nil {
+		switch msg {
+		case wmMouseWheel:
+			delta := hiWord(wParam)
+			a.scrollChatBy(-delta * int32(a.st.scale(48)) / 120)
+			return 0
+		case wmKeyDown:
+			if int(wParam) == vkA && keyDown(vkControl) {
+				procSendMessageW.Call(hwnd, emSetSel, 0, ^uintptr(0))
+				return 0
+			}
+			if a.handleShortcut(wParam) {
+				return 0
+			}
+		case wmChar:
+			if wParam == 1 {
+				return 0
+			}
+		}
+		if a.origBubbleWnd != 0 {
+			r, _, _ := procCallWindowProcW.Call(a.origBubbleWnd, hwnd, uintptr(msg), wParam, lParam)
+			return r
+		}
+	}
+	r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
+	return r
+}
