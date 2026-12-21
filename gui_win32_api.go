@@ -53,6 +53,8 @@ var (
 	procSetWindowTextW     = dllUser32.NewProc("SetWindowTextW")
 	procSetFocus           = dllUser32.NewProc("SetFocus")
 	procGetFocus           = dllUser32.NewProc("GetFocus")
+	procSetCapture         = dllUser32.NewProc("SetCapture")
+	procReleaseCapture     = dllUser32.NewProc("ReleaseCapture")
 	procEnableWindow       = dllUser32.NewProc("EnableWindow")
 	procGetKeyState        = dllUser32.NewProc("GetKeyState")
 	procSetScrollInfo      = dllUser32.NewProc("SetScrollInfo")
@@ -215,10 +217,16 @@ const (
 	dtNoPrefix    = 0x00000800
 	dtEndEllipsis = 0x00008000
 
-	vkReturn = 0x0D
-	vkEscape = 0x1B
-	vkShift  = 0x10
+	vkReturn  = 0x0D
+	vkEscape  = 0x1B
+	vkShift   = 0x10
 	vkControl = 0x11
+	vkPrior   = 0x21
+	vkNext    = 0x22
+	vkEnd     = 0x23
+	vkHome    = 0x24
+	vkUp      = 0x26
+	vkDown    = 0x28
 	vkPlus   = 0xBB
 	vkAdd    = 0x6B
 	vkMinus  = 0xBD

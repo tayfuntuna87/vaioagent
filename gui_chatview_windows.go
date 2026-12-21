@@ -22,11 +22,16 @@ type bubblePair struct {
 }
 
 var (
-	chatViewCB   uintptr
-	bubbleEditCB uintptr
-	colUserBord  = rgb(72, 64, 95)
-	colDivider   = rgb(30, 28, 41)
-	colScrollBar = rgb(78, 74, 96)
+	chatViewCB     uintptr
+	bubbleEditCB   uintptr
+	colUserBord    = rgb(72, 64, 95)
+	colDivider     = rgb(30, 28, 41)
+	colScrollBar   = rgb(96, 90, 118)
+	colScrollBarHi = rgb(168, 138, 224)
+	colScrollTrack = rgb(18, 17, 26)
+	scrollDragging bool
+	scrollDragOffY int32
+	scrollHover    bool
 )
 
 func toCRLF(s string) string {
@@ -323,22 +328,45 @@ func (a *guiApp) paintChatView(hdc uintptr, cr winRect) {
 		}
 	}
 
-	// Sleek dark scrollbar pill on the right edge (no ugly gray Windows scrollbar!)
-	maxScroll := a.contentH - cr.h()
-	if maxScroll > 0 {
-		barW := s(6)
-		trackH := cr.h() - s(16)
-		thumbH := trackH * cr.h() / a.contentH
-		if thumbH < s(28) {
-			thumbH = s(28)
+	// Sleek interactive dark scrollbar on the right edge
+	if trackRC, thumbRC, maxScroll := a.scrollBarRects(cr); maxScroll > 0 {
+		s := func(v int) int32 { return int32(a.st.scale(v)) }
+		drawRoundBox(hdc, trackRC, s(4), colScrollTrack, 0xFFFFFFFF)
+		col := colScrollBar
+		if scrollDragging || scrollHover {
+			col = colScrollBarHi
 		}
-		thumbY := s(8) + (trackH-thumbH)*a.scrollY/maxScroll
-		thumbRC := winRect{cr.Right - barW - s(4), thumbY, cr.Right - s(4), thumbY + thumbH}
-		drawRoundBox(hdc, thumbRC, barW/2, colScrollBar, 0xFFFFFFFF)
+		drawRoundBox(hdc, thumbRC, s(4), col, 0xFFFFFFFF)
 	}
 }
 
-func (a *guiApp) scrollChatBy(delta int32) {
+func (a *guiApp) scrollBarRects(cr winRect) (trackRC, thumbRC winRect, maxScroll int32) {
+	maxScroll = a.contentH - cr.h()
+	if maxScroll <= 0 || a.contentH <= 0 {
+		return winRect{}, winRect{}, 0
+	}
+	s := func(v int) int32 { return int32(a.st.scale(v)) }
+	barW := s(9)
+	pad := s(4)
+	trackRC = winRect{cr.Right - barW - pad, s(6), cr.Right - pad, cr.Bottom - s(6)}
+	trackH := trackRC.h()
+	thumbH := trackH * cr.h() / a.contentH
+	if thumbH < s(32) {
+		thumbH = s(32)
+	}
+	if thumbH > trackH {
+		thumbH = trackH
+	}
+	avail := trackH - thumbH
+	thumbY := trackRC.Top
+	if avail > 0 {
+		thumbY += avail * a.scrollY / maxScroll
+	}
+	thumbRC = winRect{trackRC.Left, thumbY, trackRC.Right, thumbY + thumbH}
+	return trackRC, thumbRC, maxScroll
+}
+
+func (a *guiApp) setChatScroll(next int32) {
 	if a.chat == 0 || len(a.bubbles) == 0 {
 		return
 	}
@@ -348,7 +376,6 @@ func (a *guiApp) scrollChatBy(delta int32) {
 	if maxScroll < 0 {
 		maxScroll = 0
 	}
-	next := a.scrollY + delta
 	if next < 0 {
 		next = 0
 	}
@@ -360,6 +387,44 @@ func (a *guiApp) scrollChatBy(delta int32) {
 		a.layoutBubbles(false)
 		procInvalidateRect.Call(a.chat, 0, 0)
 	}
+}
+
+func (a *guiApp) scrollChatBy(delta int32) {
+	a.setChatScroll(a.scrollY + delta)
+}
+
+func (a *guiApp) handleChatScrollKey(vk uintptr) bool {
+	if a.chat == 0 || len(a.bubbles) == 0 {
+		return false
+	}
+	var cr winRect
+	procGetClientRect.Call(a.chat, uintptr(unsafe.Pointer(&cr)))
+	step := int32(a.st.scale(52))
+	page := cr.h() * 85 / 100
+	if page < step {
+		page = step
+	}
+	switch int(vk) {
+	case vkUp:
+		a.scrollChatBy(-step)
+		return true
+	case vkDown:
+		a.scrollChatBy(step)
+		return true
+	case vkPrior:
+		a.scrollChatBy(-page)
+		return true
+	case vkNext:
+		a.scrollChatBy(page)
+		return true
+	case vkHome:
+		a.setChatScroll(0)
+		return true
+	case vkEnd:
+		a.setChatScroll(a.contentH)
+		return true
+	}
+	return false
 }
 
 func chatViewWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
@@ -408,7 +473,66 @@ func chatViewWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 
 	case wmMouseWheel:
 		delta := hiWord(wParam)
-		a.scrollChatBy(-delta * int32(a.st.scale(48)) / 120)
+		a.scrollChatBy(-delta * int32(a.st.scale(52)) / 120)
+		return 0
+
+	case wmLButtonDown:
+		x, y := loWord(lParam), hiWord(lParam)
+		procSetFocus.Call(hwnd)
+		var cr winRect
+		procGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&cr)))
+		trackRC, thumbRC, maxScroll := a.scrollBarRects(cr)
+		if maxScroll > 0 {
+			hitLeft := trackRC.Left - int32(a.st.scale(8))
+			if x >= hitLeft && x <= cr.Right && y >= trackRC.Top && y <= trackRC.Bottom {
+				if y >= thumbRC.Top && y <= thumbRC.Bottom {
+					scrollDragging = true
+					scrollDragOffY = y - thumbRC.Top
+					procSetCapture.Call(hwnd)
+					procInvalidateRect.Call(hwnd, 0, 0)
+				} else if y < thumbRC.Top {
+					a.scrollChatBy(-cr.h() * 85 / 100)
+				} else {
+					a.scrollChatBy(cr.h() * 85 / 100)
+				}
+				return 0
+			}
+		}
+		return 0
+
+	case wmMouseMove:
+		x, y := loWord(lParam), hiWord(lParam)
+		var cr winRect
+		procGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&cr)))
+		trackRC, thumbRC, maxScroll := a.scrollBarRects(cr)
+		if scrollDragging && maxScroll > 0 {
+			avail := trackRC.h() - thumbRC.h()
+			if avail > 0 {
+				pos := y - scrollDragOffY - trackRC.Top
+				if pos < 0 {
+					pos = 0
+				}
+				if pos > avail {
+					pos = avail
+				}
+				a.setChatScroll(pos * maxScroll / avail)
+			}
+			return 0
+		}
+		hover := maxScroll > 0 && x >= trackRC.Left-int32(a.st.scale(8)) && y >= thumbRC.Top && y <= thumbRC.Bottom
+		if hover != scrollHover {
+			scrollHover = hover
+			procInvalidateRect.Call(hwnd, 0, 0)
+		}
+		return 0
+
+	case wmLButtonUp:
+		if scrollDragging {
+			scrollDragging = false
+			procReleaseCapture.Call()
+			procInvalidateRect.Call(hwnd, 0, 0)
+			return 0
+		}
 		return 0
 
 	case wmRButtonUp:
@@ -417,6 +541,9 @@ func chatViewWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		return 0
 
 	case wmKeyDown:
+		if a.handleChatScrollKey(wParam) {
+			return 0
+		}
 		if a.handleShortcut(wParam) {
 			return 0
 		}
@@ -431,11 +558,14 @@ func bubbleEditWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr
 		switch msg {
 		case wmMouseWheel:
 			delta := hiWord(wParam)
-			a.scrollChatBy(-delta * int32(a.st.scale(48)) / 120)
+			a.scrollChatBy(-delta * int32(a.st.scale(52)) / 120)
 			return 0
 		case wmKeyDown:
 			if int(wParam) == vkA && keyDown(vkControl) {
 				procSendMessageW.Call(hwnd, emSetSel, 0, ^uintptr(0))
+				return 0
+			}
+			if a.handleChatScrollKey(wParam) {
 				return 0
 			}
 			if a.handleShortcut(wParam) {
