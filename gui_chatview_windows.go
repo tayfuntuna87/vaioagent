@@ -12,10 +12,13 @@ type bubblePair struct {
 	userEdit  uintptr
 	replyEdit uintptr
 	userTxt   string
+	replyRaw  string
 	replyTxt  string
 	replyErr  bool
+	replyZoom int
 	userRC    winRect
 	replyRC   winRect
+	copyRC    winRect
 	hdrY      int32
 	callsTxt  string
 	callsY    int32
@@ -32,6 +35,7 @@ var (
 	scrollDragging bool
 	scrollDragOffY int32
 	scrollHover    bool
+	copyHoverIdx   = -1
 )
 
 func toCRLF(s string) string {
@@ -75,6 +79,24 @@ func (a *guiApp) createBubbleEdit(parent uintptr, text string, id int) uintptr {
 	return ed
 }
 
+func (a *guiApp) createReplyRichEdit(parent uintptr, text string, isErr bool, id int) (uintptr, string) {
+	cls := ensureRichEdit()
+	ed, _, _ := procCreateWindowExW.Call(
+		0,
+		uintptr(unsafe.Pointer(u16(cls))),
+		0,
+		wsChild|wsVisible|esMultiline|esReadOnly,
+		0, 0, 100, 20,
+		parent, uintptr(id), a.hInst, 0,
+	)
+	if cls == "EDIT" {
+		procSendMessageW.Call(ed, wmSetFont, a.fBody, 1)
+	}
+	plain := setRichMarkdown(ed, text, a.st.Zoom, isErr)
+	procSetWindowLongW.Call(ed, ^uintptr(3), bubbleEditCB)
+	return ed, plain
+}
+
 func (a *guiApp) clearBubbles() {
 	for _, b := range a.bubbles {
 		if b.userEdit != 0 {
@@ -94,7 +116,12 @@ func (a *guiApp) updateBubbleFonts() {
 			procSendMessageW.Call(b.userEdit, wmSetFont, a.fBody, 1)
 		}
 		if b.replyEdit != 0 {
-			procSendMessageW.Call(b.replyEdit, wmSetFont, a.fBody, 1)
+			if richEditClass == "EDIT" {
+				procSendMessageW.Call(b.replyEdit, wmSetFont, a.fBody, 1)
+			} else if b.replyZoom != a.st.Zoom {
+				b.replyTxt = setRichMarkdown(b.replyEdit, b.replyRaw, a.st.Zoom, b.replyErr)
+				b.replyZoom = a.st.Zoom
+			}
 		}
 	}
 }
@@ -123,14 +150,17 @@ func (a *guiApp) syncBubbles(scrollBottom bool) {
 	for i := 0; i < len(cur.Log); i++ {
 		m := cur.Log[i]
 		uTxt := toCRLF(m.User)
-		rTxt := toCRLF(m.Reply)
 		if i >= len(a.bubbles) {
+			uEd := a.createBubbleEdit(a.chat, m.User, 5000+i*2)
+			rEd, plain := a.createReplyRichEdit(a.chat, m.Reply, m.Err, 5001+i*2)
 			bp := &bubblePair{
-				userEdit:  a.createBubbleEdit(a.chat, m.User, 5000+i*2),
-				replyEdit: a.createBubbleEdit(a.chat, m.Reply, 5001+i*2),
+				userEdit:  uEd,
+				replyEdit: rEd,
 				userTxt:   uTxt,
-				replyTxt:  rTxt,
+				replyRaw:  m.Reply,
+				replyTxt:  plain,
 				replyErr:  m.Err,
+				replyZoom: a.st.Zoom,
 				callsTxt:  strings.Join(m.Calls, " → "),
 			}
 			a.bubbles = append(a.bubbles, bp)
@@ -142,12 +172,13 @@ func (a *guiApp) syncBubbles(scrollBottom bool) {
 				setWindowText(bp.userEdit, uTxt)
 				changed = true
 			}
-			if bp.replyTxt != rTxt {
-				bp.replyTxt = rTxt
-				setWindowText(bp.replyEdit, rTxt)
+			if bp.replyRaw != m.Reply || bp.replyErr != m.Err || bp.replyZoom != a.st.Zoom {
+				bp.replyRaw = m.Reply
+				bp.replyErr = m.Err
+				bp.replyZoom = a.st.Zoom
+				bp.replyTxt = setRichMarkdown(bp.replyEdit, m.Reply, a.st.Zoom, m.Err)
 				changed = true
 			}
-			bp.replyErr = m.Err
 			bp.callsTxt = strings.Join(m.Calls, " → ")
 		}
 	}
@@ -248,10 +279,20 @@ func (a *guiApp) layoutBubbles(scrollBottom bool) {
 			bp.callsY = -1
 		}
 
-		rW := maxW - s(8)
+		rW := maxW - s(16)
 		rTextH := a.measureBubbleTextH(hdc, bp.replyTxt, rW)
+		// Slight extra vertical headroom for RichEdit headings/code blocks so bottom line never clips.
+		if richEditClass != "EDIT" && (strings.Contains(bp.replyRaw, "# ") || strings.Contains(bp.replyRaw, "```")) {
+			rTextH += s(14)
+		}
 		bp.replyRC = winRect{baseX, y, baseX + rW, y + rTextH}
-		y += rTextH + s(14)
+		y += rTextH + s(6)
+
+		// Small "Copy reply" button below each Vaio response
+		copyW := s(96)
+		copyH := s(24)
+		bp.copyRC = winRect{baseX, y, baseX + copyW, y + copyH}
+		y += copyH + s(12)
 	}
 	y += s(12)
 	a.contentH = y
@@ -325,6 +366,21 @@ func (a *guiApp) paintChatView(hdc uintptr, cr winRect) {
 			if cy+s(20) >= 0 && cy <= cr.Bottom {
 				drawStr(hdc, a.fMono, colPurpleHi, "Tools: "+bp.callsTxt, winRect{bp.replyRC.Left, cy, bp.replyRC.Right, cy + s(18)}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 			}
+		}
+
+		// Small "Copy reply" button right below Vaio's response
+		cpyRC := winRect{bp.copyRC.Left, bp.copyRC.Top - a.scrollY, bp.copyRC.Right, bp.copyRC.Bottom - a.scrollY}
+		if cpyRC.Bottom >= 0 && cpyRC.Top <= cr.Bottom {
+			bg := rgb(22, 21, 34)
+			bord := colLine
+			fg := colDim
+			if copyHoverIdx == i {
+				bg = colHover
+				bord = colPurple
+				fg = colText
+			}
+			drawRoundBox(hdc, cpyRC, s(6), bg, bord)
+			drawStr(hdc, a.fSmall, fg, "Copy reply", cpyRC, dtCenter|dtVCenter|dtSingleLine)
 		}
 	}
 
@@ -498,6 +554,19 @@ func chatViewWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 				return 0
 			}
 		}
+		// Check "Copy reply" buttons
+		cur := a.st.current()
+		for i, bp := range a.bubbles {
+			if i >= len(cur.Log) {
+				break
+			}
+			cpyRC := winRect{bp.copyRC.Left, bp.copyRC.Top - a.scrollY, bp.copyRC.Right, bp.copyRC.Bottom - a.scrollY}
+			if cpyRC.contains(x, y) {
+				copyToClipboard(a.hwnd, cur.Log[i].Reply)
+				a.showToast("Reply copied")
+				return 0
+			}
+		}
 		return 0
 
 	case wmMouseMove:
@@ -520,8 +589,19 @@ func chatViewWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			return 0
 		}
 		hover := maxScroll > 0 && x >= trackRC.Left-int32(a.st.scale(8)) && y >= thumbRC.Top && y <= thumbRC.Bottom
-		if hover != scrollHover {
+		newCopyHover := -1
+		for i, bp := range a.bubbles {
+			cpyRC := winRect{bp.copyRC.Left, bp.copyRC.Top - a.scrollY, bp.copyRC.Right, bp.copyRC.Bottom - a.scrollY}
+			if cpyRC.contains(x, y) {
+				newCopyHover = i
+				ch, _, _ := procLoadCursorW.Call(0, idcHand)
+				procSetCursor.Call(ch)
+				break
+			}
+		}
+		if hover != scrollHover || newCopyHover != copyHoverIdx {
 			scrollHover = hover
+			copyHoverIdx = newCopyHover
 			procInvalidateRect.Call(hwnd, 0, 0)
 		}
 		return 0
