@@ -9,3 +9,5 @@ sessions.json
 *.tmp
 vaio_agent.exe
 vaio_agent_linux_x86
+debian/vaio_agent
+debian/*.tar.gz

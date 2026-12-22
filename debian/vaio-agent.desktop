@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Vaio Agent
+GenericName=AI Agent
+Comment=OpenCode Go tabanli hafif masaustu AI ajani (Web UI)
+Exec=sh -c 'if command -v x-terminal-emulator >/dev/null 2>&1; then exec x-terminal-emulator -e /usr/local/bin/vaio_agent --web; else exec /usr/local/bin/vaio_agent --web; fi'
+Icon=vaio-agent
+Terminal=false
+Categories=Utility;Development;
+StartupNotify=false
