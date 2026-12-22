@@ -211,7 +211,7 @@ func loadUIPrefs(path string) uiPrefs {
 	if p.Zoom < 75 || p.Zoom > 175 {
 		p.Zoom = 100
 	}
-	if p.MaxSteps < 10 || p.MaxSteps > 100 {
+	if p.MaxSteps < 10 || p.MaxSteps > 200 {
 		p.MaxSteps = defaultMaxSteps
 	}
 	return p
@@ -258,7 +258,7 @@ func newUIState(cwd, model string, prefs uiPrefs) *uiState {
 		zoom = 100
 	}
 	maxSteps := prefs.MaxSteps
-	if maxSteps < 10 || maxSteps > 100 {
+	if maxSteps < 10 || maxSteps > 200 {
 		maxSteps = defaultMaxSteps
 	}
 	s := newEmptySession(idx)

@@ -10,7 +10,7 @@ A lightweight native **Win32 desktop AI agent** powered by the **OpenCode Go** A
 - **Tabbed sessions** with automatic persistence (`%APPDATA%\VaioAgent\sessions.json`)
 - **Full-history text selection** — right-aligned dark user bubbles & left-aligned Vaio replies, each with native mouse selection, `Ctrl+A`, `Ctrl+C`, and copy/export context menu
 - **Focus Mode (`F11` / `Esc`)** — borderless fullscreen, distraction-free chat + wide input box
-- **Responsive Settings (`Ctrl+,`)** — adapts to wide/compact screens (e.g. `1600×768`) with live UI scale reflow (`A−` / `100%` / `A+`, `75%–175%`), configurable max tool steps (`10–100`, default `30`), tool toggles, working folder picker, and local memory note
+- **Responsive Settings (`Ctrl+,`)** — adapts to wide/compact screens (e.g. `1600×768`) with live UI scale reflow (`A−` / `100%` / `A+`, `75%–175%`), configurable max tool steps (`10–200`, default `100`), tool toggles, working folder picker, and local memory note
 - **Graceful step limit** — when max tool steps are reached, produces a concise summary of gathered results instead of discarding work
 - **Encrypted API key storage** — saved locally with Windows DPAPI (`%APPDATA%\VaioAgent\provider.dpapi`) and never echoed back
 - **CLI & Web fallback modes** — `--web` (embedded browser UI) and `--cli` (terminal mode)

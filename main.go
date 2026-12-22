@@ -165,7 +165,7 @@ func complete(c config, h []message) (message, error) {
 	}
 	return m, nil
 }
-const defaultMaxSteps = 30
+const defaultMaxSteps = 100
 
 func turn(c config, h []message) ([]message, error) {
 	return turnWithProgress(c, h, nil)

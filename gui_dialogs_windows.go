@@ -658,10 +658,10 @@ func (a *guiApp) openSettingsDialog() {
 					m.redraw()
 				}
 			case "steps_inc":
-				if a.st.MaxSteps < 100 {
+				if a.st.MaxSteps < 200 {
 					a.st.MaxSteps += 5
-					if a.st.MaxSteps > 100 {
-						a.st.MaxSteps = 100
+					if a.st.MaxSteps > 200 {
+						a.st.MaxSteps = 200
 					}
 					a.savePrefs()
 					m.redraw()
