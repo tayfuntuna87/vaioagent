@@ -25,13 +25,64 @@ func randomID() string {
 	}
 	return hex.EncodeToString(b[:])
 }
+type webSessionsStore struct {
+	Items     []json.RawMessage    `json:"items,omitempty"`
+	Tabs      []int                `json:"tabs,omitempty"`
+	Active    int                  `json:"active"`
+	Histories map[string][]message `json:"histories,omitempty"`
+}
+
+func loadWebSessions(path string) webSessionsStore {
+	st := webSessionsStore{Histories: map[string][]message{}}
+	if path == "" {
+		return st
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return st
+	}
+	_ = json.Unmarshal(b, &st)
+	if st.Histories == nil {
+		st.Histories = map[string][]message{}
+	}
+	return st
+}
+
+func saveWebSessions(path string, st webSessionsStore) error {
+	if path == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	b, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0600); err != nil {
+		return err
+	}
+	_ = os.Remove(path)
+	return os.Rename(tmp, path)
+}
+
 func webHandler(addr, token string, c config, store func(string) error) http.Handler {
 	var mu sync.Mutex
 	type request struct {
 		Action, Key, Model, Text, Session, Profile string
 		Disabled                                   []string
+		Items                                      []json.RawMessage
+		Tabs                                       []int
+		Active                                     int
 	}
-	histories := map[string][]message{}
+	sessPath, _ := uiSessionsPath()
+	disk := loadWebSessions(sessPath)
+	histories := disk.Histories
+	persistDisk := func() {
+		disk.Histories = histories
+		_ = saveWebSessions(sessPath, disk)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
@@ -56,7 +107,7 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 		}
 		defer mu.Unlock()
 		var x request
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(&x) != nil {
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&x) != nil {
 			http.Error(w, "İstek okunamadı.", 400)
 			return
 		}
@@ -66,6 +117,14 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 		case "status":
 			cwd, _ := os.Getwd()
 			answer(map[string]any{"ready": c.Key != "", "cwd": cwd, "model": c.Model})
+		case "sessions":
+			answer(map[string]any{"items": disk.Items, "tabs": disk.Tabs, "active": disk.Active})
+		case "save_sessions":
+			disk.Items = x.Items
+			disk.Tabs = x.Tabs
+			disk.Active = x.Active
+			persistDisk()
+			answer(true)
 		case "key":
 			k := strings.TrimSpace(x.Key)
 			if k != "" && (len(k) > 4096 || strings.IndexFunc(k, func(r rune) bool { return r < 33 || r > 126 }) >= 0) {
@@ -80,6 +139,7 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 			answer(map[string]bool{"ready": k != ""})
 		case "clear":
 			delete(histories, x.Session)
+			persistDisk()
 			answer(true)
 		case "chat":
 			if c.Key == "" || x.Session == "" || len(x.Session) > 80 || strings.TrimSpace(x.Text) == "" {
@@ -104,6 +164,7 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 				return
 			}
 			histories[x.Session] = next
+			persistDisk()
 			calls := []string{}
 			for _, m := range next[len(h):] {
 				for _, a := range m.Calls {

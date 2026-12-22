@@ -476,7 +476,13 @@ function setLang(code){
  if(d.open&&currentPanel)panel(currentPanel)
 }
 
-function persist(){if(live)return;try{localStorage.setItem(key,JSON.stringify(state))}catch{toast(t('noStorage'))}}
+let saveTimer,hydrating=false
+function saveLiveSessions(){
+ if(!live||hydrating)return
+ clearTimeout(saveTimer)
+ saveTimer=setTimeout(()=>{api({action:'save_sessions',items:state.items,tabs:state.tabs,active:state.id}).catch(()=>{})},250)
+}
+function persist(){if(live){saveLiveSessions();return}try{localStorage.setItem(key,JSON.stringify(state))}catch{toast(t('noStorage'))}}
 function toast(msg){$('toast').textContent=msg;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,2600)}
 function toggle(){document.body.classList.toggle(innerWidth<=780?'mobile':'closed')}
 function select(i){d.close();document.body.classList.remove('mobile','closedMobile');state.id=i;if(!state.tabs.includes(i))state.tabs.push(i);draw();$('tabs').querySelector('.on').scrollIntoView({block:'nearest',inline:'nearest'})}
@@ -517,7 +523,7 @@ function draw(){
  const agentNames=t('agentNames')
  $('history').innerHTML=recent()
  $('tabs').innerHTML=state.tabs.map(i=>'<div class="tab '+(i===state.id?'on':'')+'"><button onclick="select('+i+')">@Terminal <span class=cut>'+esc(state.items[i].name)+'</span></button><button title="'+esc(t('closeTab'))+'" onclick="closeTab('+i+')">@X</button></div>').join('')
- $('model').textContent=models[s.model];$('folder').textContent=(live?cwd:s.folder);$('mode').textContent=t('fullAccess');$('count').textContent=s.steps+' / 15 '+t('steps')
+ $('model').textContent=models[s.model];$('folder').textContent=(live?cwd:s.folder);$('mode').textContent=t('fullAccess');$('count').textContent=s.steps+' / 100 '+t('steps')
  $('home').hidden=!!s.log.length;$('chat').hidden=!s.log.length;q.value=s.draft
  $('attach').innerHTML=s.files.map((f,i)=>'<button onclick="s.files.splice('+i+',1);draw()">'+esc(f.slice(0,26))+' @X</button>').join('')+(s.agent?'<button onclick="panel(\'agents\')">'+esc(agentNames[s.agent])+' @ChevronDown</button>':'')
  $('chat').innerHTML=s.log.map((m,i)=>'<div class="msg me">'+esc(m.user)+'</div><strong class=purple>Vaio</strong> <small>· '+esc(m.agent||agentNames[s.agent])+(live?' · OpenCode Go':' · Demo')+'</small><div class="msg bot">'+renderMd(m.reply)+(m.code?'<pre><code>'+esc(m.code)+'</code></pre>':'')+(m.pending?'<div class=row><button class=primary onclick="resolveTask(true)">'+esc(t('approve'))+'</button><button class=border onclick="resolveTask(false)">'+esc(t('reject'))+'</button></div>':'<div class=msg-actions><button title="'+esc(t('copy'))+'" onclick="copyMsg('+i+')">@Copy</button><button title="'+esc(t('editAgain'))+'" onclick="fill(s.log['+i+'].user)">@Pencil</button></div>')+'</div>').join('')
@@ -624,7 +630,17 @@ async function init(){
  $('btnAttach').hidden=true
  try{const info=await api({action:'status'});cwd=info.cwd;ready=info.ready;badge()
  if(!modelIDs.includes(info.model)){models.push(info.model);modelIDs.push(info.model)}
- state.items[0].model=modelIDs.indexOf(info.model)
+ hydrating=true
+ try{
+  const saved=await api({action:'sessions'})
+  if(saved&&Array.isArray(saved.items)&&saved.items.length){
+   state.items=saved.items
+   state.tabs=Array.isArray(saved.tabs)&&saved.tabs.length?saved.tabs:[0]
+   state.id=(typeof saved.active==='number'&&saved.active>=0&&saved.active<state.items.length)?saved.active:state.tabs[0]
+   if(!state.tabs.includes(state.id))state.tabs.push(state.id)
+  }else state.items[0].model=modelIDs.indexOf(info.model)
+ }catch{state.items[0].model=modelIDs.indexOf(info.model)}
+ hydrating=false
  draw();if(!ready)panel('settings')
  }catch(e){toast(t('connFailed'))}
  }else draw()
