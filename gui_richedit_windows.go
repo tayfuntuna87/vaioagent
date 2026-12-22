@@ -158,6 +158,8 @@ func setRichMarkdown(hwnd uintptr, src string, zoom int, isErr bool) string {
 			cf = makeCF("Consolas", codeTwips, colCodeFG, colBlockBG, true, false, false)
 		case mdHeading:
 			cf = makeCF("Segoe UI", headTwips, colHeadFG, colBg, false, true, false)
+		case mdQuote:
+			cf = makeCF("Segoe UI", baseTwips, colItalicFG, colBg, false, false, true)
 		default:
 			cf = defCF
 		}

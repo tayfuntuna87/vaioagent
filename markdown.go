@@ -12,6 +12,7 @@ const (
 	mdCode
 	mdCodeBlock
 	mdHeading
+	mdQuote
 )
 
 type mdSpan struct {
@@ -62,6 +63,12 @@ func parseMarkdown(src string) []mdSpan {
 			add(stripInlineMarkers(title), mdHeading)
 			continue
 		}
+		// Blockquote (> text)
+		if strings.HasPrefix(trimmed, "> ") {
+			add("▎ ", mdHeading)
+			parseInlineMarkdown(trimmed[2:], add)
+			continue
+		}
 		// Bullet lists (- item or * item)
 		leadSpaces := len(line) - len(strings.TrimLeft(line, " \t"))
 		rest := line[leadSpaces:]
@@ -72,6 +79,24 @@ func parseMarkdown(src string) []mdSpan {
 			add("• ", mdBold)
 			parseInlineMarkdown(rest[2:], add)
 			continue
+		}
+		// Numbered lists (1. item, 2. item, ...)
+		if dot := strings.Index(rest, ". "); dot > 0 && dot <= 4 {
+			allDigits := true
+			for k := 0; k < dot; k++ {
+				if rest[k] < '0' || rest[k] > '9' {
+					allDigits = false
+					break
+				}
+			}
+			if allDigits {
+				if leadSpaces > 0 {
+					add(line[:leadSpaces], mdNormal)
+				}
+				add(rest[:dot+2], mdBold)
+				parseInlineMarkdown(rest[dot+2:], add)
+				continue
+			}
 		}
 		parseInlineMarkdown(line, add)
 	}

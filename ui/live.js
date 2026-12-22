@@ -451,7 +451,7 @@ function renderMd(raw){
 }
 const models=['Kimi K3','DeepSeek V4.1 Flash','GLM 5.3','Qwen 3.8 Max'],tools=['list_dir','read_file','write_file','run_shell']
 const empty=()=>({sid:crypto.getRandomValues(new Uint32Array(4)).join('-'),name:t('newSession'),log:[],steps:0,draft:'',files:[],agent:0,model:0,folder:'vaio-project'})
-let state={items:[empty()],tabs:[0],id:0,jobs:[],disabled:[],auto:true,memory:'',files:{'README.md':'Vaio Agent • Go 1.20\ngo test ./...','main.go':'package main\nfunc main() {}','tools.go':'package main\n// File and shell tools'}}
+let state={items:[empty()],tabs:[0],id:0,jobs:[],disabled:[],auto:true,memory:'',zoom:100,maxSteps:100,sidebar:true,files:{'README.md':'Vaio Agent • Go 1.20\ngo test ./...','main.go':'package main\nfunc main() {}','tools.go':'package main\n// File and shell tools'}}
 if(!live)try{state=JSON.parse(localStorage.getItem(key))||state}catch{}
 if(live){state.items=[empty()];state.files={}}
 let s,timer
@@ -476,15 +476,38 @@ function setLang(code){
  if(d.open&&currentPanel)panel(currentPanel)
 }
 
-let saveTimer,hydrating=false
+let saveTimer,prefsTimer,progTimer,hydrating=false
+function applyZoom(z){
+ state.zoom=Math.max(75,Math.min(175,Math.round(z||100)))
+ document.documentElement.style.fontSize=(15*state.zoom/100)+'px'
+ const lbl=document.getElementById('zoomPct');if(lbl)lbl.textContent=state.zoom+'%'
+}
+function adjustZoom(delta,reset){
+ applyZoom(reset?100:(state.zoom||100)+delta)
+ saveLivePrefs()
+ toast('UI scale: '+state.zoom+'%')
+}
+function toggleFocusMode(){
+ document.body.classList.toggle('focus')
+ toast(document.body.classList.contains('focus')?'Focus Mode • F11 / Esc to exit':'Focus Mode off')
+}
+function saveLivePrefs(){
+ if(!live||hydrating)return
+ clearTimeout(prefsTimer)
+ const cur=state.items[state.id]
+ const model=(cur&&modelIDs[cur.model])||''
+ const disabled=state.disabled.map(i=>typeof i==='number'?tools[i]:i)
+ const jobs=(state.jobs||[]).map(j=>({text:j.v||j.text||'',time:j.time||'09:00'}))
+ prefsTimer=setTimeout(()=>{api({action:'save_prefs',prefs:{zoom:state.zoom||100,sidebar:state.sidebar!==false,max_steps:state.maxSteps||100,model,memory:state.memory||'',disabled,jobs}}).catch(()=>{})},250)
+}
 function saveLiveSessions(){
  if(!live||hydrating)return
  clearTimeout(saveTimer)
  saveTimer=setTimeout(()=>{api({action:'save_sessions',items:state.items,tabs:state.tabs,active:state.id}).catch(()=>{})},250)
 }
-function persist(){if(live){saveLiveSessions();return}try{localStorage.setItem(key,JSON.stringify(state))}catch{toast(t('noStorage'))}}
+function persist(){if(live){saveLiveSessions();saveLivePrefs();return}try{localStorage.setItem(key,JSON.stringify(state))}catch{toast(t('noStorage'))}}
 function toast(msg){$('toast').textContent=msg;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,2600)}
-function toggle(){document.body.classList.toggle(innerWidth<=780?'mobile':'closed')}
+function toggle(){if(innerWidth<=780){document.body.classList.toggle('mobile')}else{document.body.classList.toggle('closed');state.sidebar=!document.body.classList.contains('closed');saveLivePrefs()}}
 function select(i){d.close();document.body.classList.remove('mobile','closedMobile');state.id=i;if(!state.tabs.includes(i))state.tabs.push(i);draw();$('tabs').querySelector('.on').scrollIntoView({block:'nearest',inline:'nearest'})}
 function fresh(){state.items.push(empty());select(state.items.length-1);q.focus()}
 function closeTab(i){state.tabs=state.tabs.filter(v=>v!==i);if(!state.tabs.length)return fresh();select(i===state.id?state.tabs.at(-1):state.id)}
@@ -495,10 +518,18 @@ function sessionMenu(e,i){
  document.getElementById('session-menu')?.remove()
  const menu=document.createElement('div')
  menu.id='session-menu'
- menu.style.cssText='position:fixed;z-index:99;background:#22212c;border:1px solid #555166;border-radius:8px;padding:5px;box-shadow:0 8px 30px #0009'
- const button=document.createElement('button')
- button.textContent=t('deleteChat')
- button.onclick=async()=>{
+ menu.style.cssText='position:fixed;z-index:99;background:#22212c;border:1px solid #555166;border-radius:8px;padding:5px;box-shadow:0 8px 30px #0009;display:flex;flex-direction:column;min-width:150px'
+ const mkBtn=(lbl,fn)=>{const b=document.createElement('button');b.style.justifyContent='flex-start';b.textContent=lbl;b.onclick=fn;return b}
+ menu.append(mkBtn('Rename',()=>{menu.remove();select(i);panel('session')}))
+ menu.append(mkBtn(t('clearHistory'),async()=>{
+  menu.remove()
+  if(working){toast(t('waitDelete'));return}
+  const it=state.items[i]
+  if(live){try{await api({action:'clear',session:it.sid})}catch(err){toast(err.message);return}}
+  it.sid=crypto.getRandomValues(new Uint32Array(4)).join('-');it.log=[];it.steps=0;it.name=t('newSession')
+  draw();toast('Session cleared')
+ }))
+ menu.append(mkBtn(t('deleteChat'),async()=>{
   menu.remove()
   if(working){toast(t('waitDelete'));return}
   const removed=state.items[i]
@@ -510,8 +541,8 @@ function sessionMenu(e,i){
   if(!state.tabs.includes(state.id))state.tabs.push(state.id)
   if(d.open)d.close()
   draw();toast(t('chatDeleted'))
- }
- menu.append(button);(d.open?d:document.body).append(menu)
+ }))
+ ;(d.open?d:document.body).append(menu)
  menu.style.left=Math.min(e.clientX,innerWidth-menu.offsetWidth-8)+'px'
  menu.style.top=Math.min(e.clientY,innerHeight-menu.offsetHeight-8)+'px'
 }
@@ -523,7 +554,7 @@ function draw(){
  const agentNames=t('agentNames')
  $('history').innerHTML=recent()
  $('tabs').innerHTML=state.tabs.map(i=>'<div class="tab '+(i===state.id?'on':'')+'"><button onclick="select('+i+')">@Terminal <span class=cut>'+esc(state.items[i].name)+'</span></button><button title="'+esc(t('closeTab'))+'" onclick="closeTab('+i+')">@X</button></div>').join('')
- $('model').textContent=models[s.model];$('folder').textContent=(live?cwd:s.folder);$('mode').textContent=t('fullAccess');$('count').textContent=s.steps+' / 100 '+t('steps')
+ $('model').textContent=models[s.model]||models[0];$('folder').textContent=(live?cwd:s.folder);$('mode').textContent=t('fullAccess');$('count').textContent=s.steps+' / '+(state.maxSteps||100)+' '+t('steps')
  $('home').hidden=!!s.log.length;$('chat').hidden=!s.log.length;q.value=s.draft
  $('attach').innerHTML=s.files.map((f,i)=>'<button onclick="s.files.splice('+i+',1);draw()">'+esc(f.slice(0,26))+' @X</button>').join('')+(s.agent?'<button onclick="panel(\'agents\')">'+esc(agentNames[s.agent])+' @ChevronDown</button>':'')
  $('chat').innerHTML=s.log.map((m,i)=>'<div class="msg me">'+esc(m.user)+'</div><strong class=purple>Vaio</strong> <small>· '+esc(m.agent||agentNames[s.agent])+(live?' · OpenCode Go':' · Demo')+'</small><div class="msg bot">'+renderMd(m.reply)+(m.code?'<pre><code>'+esc(m.code)+'</code></pre>':'')+(m.pending?'<div class=row><button class=primary onclick="resolveTask(true)">'+esc(t('approve'))+'</button><button class=border onclick="resolveTask(false)">'+esc(t('reject'))+'</button></div>':'<div class=msg-actions><button title="'+esc(t('copy'))+'" onclick="copyMsg('+i+')">@Copy</button><button title="'+esc(t('editAgain'))+'" onclick="fill(s.log['+i+'].user)">@Pencil</button></div>')+'</div>').join('')
@@ -565,6 +596,21 @@ function save(md){download('vaio.'+(md?'md':'json'),md?s.log.map(m=>'## User\n'+
 const item=(title,sub,act)=>'<button class=item onclick="'+esc(act)+'"><span class=grow>'+esc(title)+'<small>'+esc(sub)+'</small></span>@ChevronRight</button>'
 function done(){d.close();draw()}
 function addJob(){let v=$('job').value.trim();if(!v||!$('hour').value)return toast(t('jobRequired'));state.jobs.push({v,time:$('hour').value});persist();panel('scheduler')}
+function useCustomModel(){
+ const el=$('customModel');if(!el)return
+ const id=el.value.trim();if(!id)return
+ if(!modelIDs.includes(id)){models.push(id);modelIDs.push(id)}
+ s.model=modelIDs.indexOf(id);saveLivePrefs();done()
+}
+async function changeCwd(){
+ const el=$('cwdInput');if(!el)return
+ const dir=el.value.trim();if(!dir)return
+ try{const res=await api({action:'set_cwd',cwd:dir});cwd=res.cwd;draw();panel(currentPanel);toast('Folder updated')}catch(err){toast(err.message)}
+}
+function changeMaxSteps(delta){
+ state.maxSteps=Math.max(10,Math.min(200,(state.maxSteps||100)+delta))
+ saveLivePrefs();draw();panel('settings')
+}
 function panel(id){
  currentPanel=id
  const titles={search:t('search'),agents:t('agents'),tools:t('tools'),scheduler:t('scheduler'),files:t('files'),settings:t('settings'),session:t('sessionDetails'),clear:t('clearHistory'),workspace:t('workspace'),approval:t('approvalTitle'),commands:t('commands'),model:t('model')}
@@ -572,14 +618,15 @@ function panel(id){
  let x=''
  switch(id){
  case 'search':x='<input autofocus placeholder="'+esc(t('searchPlaceholder'))+'" oninput="document.getElementById(\'results\').innerHTML=recent(this.value)"><div id=results>'+recent()+'</div>';break
- case 'agents':case 'model':{let a=id==='agents',p=a?'agent':'model';const list=a?t('agentNames'):models,descs=t('agentDescs');x=list.map((n,i)=>item(n,(s[p]===i?'✓ '+t('selected')+' · ':'')+(a?descs[i]:'OpenCode Go'),'s.'+p+'='+i+';done()')).join('');break}
+ case 'model':{const list=models;x=list.map((n,i)=>item(n,(s.model===i?'✓ '+t('selected')+' · ':'')+modelIDs[i],'s.model='+i+';done()')).join('')+'<div class=row style="margin-top:12px"><input id=customModel style="margin:0" placeholder="Custom model ID…"><button class=primary onclick="useCustomModel()">Use</button></div>';break}
+ case 'agents':{const list=t('agentNames'),descs=t('agentDescs');x=list.map((n,i)=>item(n,(s.agent===i?'✓ '+t('selected')+' · ':'')+descs[i],'s.agent='+i+';done()')).join('');break}
  case 'tools':x=tools.map((n,i)=>item(n,(state.disabled.includes(i)?t('off'):t('on'))+' · '+t('toolDescs')[i],'state.disabled=state.disabled.includes('+i+')?state.disabled.filter(n=>n!=='+i+'):state.disabled.concat('+i+');persist();panel("tools")')).join('');break
  case 'scheduler':x='<small>'+esc(t('schedulerNote'))+'</small><input id=job placeholder="'+esc(t('jobPlaceholder'))+'"><input type=time id=hour value="09:00"><button class=primary onclick="addJob()">'+esc(t('addPlan'))+'</button>'+state.jobs.map((j,i)=>'<div class=row>'+item(j.v,t('daily')+' · '+j.time+' · '+t('openDraft'),'fill(state.jobs['+i+'].v)')+'<button title="'+esc(t('delete'))+'" onclick="state.jobs.splice('+i+',1);persist();panel(\'scheduler\')">@Trash2</button></div>').join('');break
- case 'files':if(live){x=item(t('listFolder'),cwd,'fill('+JSON.stringify(t('listFolderPrompt'))+')');break}x='<small>'+esc(t('demoWorkspace'))+'</small>'+Object.keys(state.files).map(n=>item(n,t('previewDownload'),'panel("'+n+'")')).join('')+item(t('attachFile'),t('attachNameOnly'),'d.close();$("upload").click()');break
- case 'settings':x=providerBox()+'<label for=langPanel>'+esc(t('language'))+'</label><select id=langPanel onchange="setLang(this.value)">'+langOptions()+'</select>'+item(t('model'),models[s.model],'panel("model")')+item(t('permissions'),t('fullAccess'),'panel("approval")')+item(t('commands'),t('sessionDetails'),'panel("commands")')+'<p>'+esc(t('memory'))+'</p><input id=note placeholder="'+esc(t('memoryPlaceholder'))+'" value="'+esc(state.memory)+'"><div class=row><button class=primary onclick="state.memory=$(\'note\').value;done()">'+esc(t('save'))+'</button><span class=grow></span><small>Vaio Agent • by Tayfun Tuna</small></div>';break
+ case 'files':if(live){x='<small>'+esc(t('workspaceHint'))+'</small><div class=row><input id=cwdInput style="margin:0" value="'+esc(cwd)+'"><button class=primary onclick="changeCwd()">Change</button></div>'+item(t('listFolder'),cwd,'fill('+JSON.stringify(t('listFolderPrompt'))+')');break}x='<small>'+esc(t('demoWorkspace'))+'</small>'+Object.keys(state.files).map(n=>item(n,t('previewDownload'),'panel("'+n+'")')).join('')+item(t('attachFile'),t('attachNameOnly'),'d.close();$("upload").click()');break
+ case 'settings':x=providerBox()+'<div class=row style="margin:10px 0"><span class=grow>UI Scale: <b>'+(state.zoom||100)+'%</b></span><button class=border onclick="adjustZoom(-10)">A−</button><button class=border onclick="adjustZoom(0,true)">100%</button><button class=border onclick="adjustZoom(10)">A+</button></div><div class=row style="margin:10px 0"><span class=grow>Max steps: <b>'+(state.maxSteps||100)+'</b></span><button class=border onclick="changeMaxSteps(-5)">−5</button><button class=border onclick="changeMaxSteps(5)">+5</button></div><label for=langPanel>'+esc(t('language'))+'</label><select id=langPanel onchange="setLang(this.value)">'+langOptions()+'</select>'+item(t('model'),models[s.model]||models[0],'panel("model")')+item(t('permissions'),t('fullAccess'),'panel("approval")')+item(t('commands'),t('sessionDetails'),'panel("commands")')+'<p>'+esc(t('memory'))+'</p><input id=note placeholder="'+esc(t('memoryPlaceholder'))+'" value="'+esc(state.memory)+'"><div class=row><button class=primary onclick="state.memory=$(\'note\').value;saveLivePrefs();done()">'+esc(t('save'))+'</button><span class=grow></span><small>Vaio Agent • by Tayfun Tuna</small></div>';break
  case 'session':x='<input id=rename value="'+esc(s.name)+'"><button class=primary onclick="s.name=$(\'rename\').value.trim()||s.name;done()">'+esc(t('renameSave'))+'</button>'+item(t('exportMd'),s.log.length+' '+t('msgPairs'),'save(true)')+item(t('exportJson'),t('sessionHistory'),'save(false)')+item(t('clearHistory'),t('thisSessionOnly'),'panel("clear")');break
  case 'clear':x=item(t('clearThisSession'),t('historyWillClear'),'s.sid=crypto.getRandomValues(new Uint32Array(4)).join("-");s.log=[];s.steps=0;s.name=t("newSession");done()');break
- case 'workspace':if(live){x='<pre>'+esc(cwd)+'</pre><small>'+esc(t('workspaceHint'))+'</small>';break}x='<small>'+esc(t('demoProjectName'))+'</small><input id=project maxlength=24 value="'+esc(s.folder)+'"><button class=primary onclick="s.folder=$(\'project\').value.trim()||(live?cwd:s.folder);done()">'+esc(t('save'))+'</button>';break
+ case 'workspace':if(live){x='<div class=row><input id=cwdInput style="margin:0" value="'+esc(cwd)+'"><button class=primary onclick="changeCwd()">Change</button></div><small>'+esc(t('workspaceHint'))+'</small>';break}x='<small>'+esc(t('demoProjectName'))+'</small><input id=project maxlength=24 value="'+esc(s.folder)+'"><button class=primary onclick="s.folder=$(\'project\').value.trim()||(live?cwd:s.folder);done()">'+esc(t('save'))+'</button>';break
  case 'approval':x='<p>'+esc(t('approvalEnabled'))+'</p><small>'+esc(t('approvalDesc'))+'</small>';break
  case 'commands':x='<small>'+esc(t('commandsHint'))+'</small>'+['/model','/auto','/clear','/save','/exit'].map((c,i)=>item(c,t('cmdDescs')[i],'fill("'+c+'");send()')).join('');break
  default:x=state.disabled.includes(1)?t('toolDisabled'):'<pre>'+esc(state.files[id])+'</pre>'+item(t('previewDownload'),id,'download($("title").textContent,state.files[$("title").textContent])')
@@ -589,7 +636,7 @@ function panel(id){
 q.oninput=()=>{s.draft=q.value;persist()}
 q.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}}
 $('upload').onchange=e=>{s.files.push(...Array.from(e.target.files,f=>f.name));e.target.value='';draw();toast(t('fileAddedDemo'))}
-document.onkeydown=e=>{if(e.ctrlKey&&['k','n'].includes(e.key)){e.preventDefault();e.key==='k'?panel('search'):fresh()}if(e.key==='Escape'){document.body.classList.remove('mobile');document.getElementById('session-menu')?.remove()}}
+document.onkeydown=e=>{if(e.key==='F11'){e.preventDefault();toggleFocusMode();return}if(e.ctrlKey&&['k','n'].includes(e.key)){e.preventDefault();e.key==='k'?panel('search'):fresh()}if(e.ctrlKey&&['+','='].includes(e.key)){e.preventDefault();adjustZoom(10)}if(e.ctrlKey&&e.key==='-'){e.preventDefault();adjustZoom(-10)}if(e.ctrlKey&&e.key==='0'){e.preventDefault();adjustZoom(0,true)}if(e.key==='Escape'){document.body.classList.remove('mobile','focus');document.getElementById('session-menu')?.remove()}}
 d.onclick=e=>{if(e.target===d&&e.clientX<d.getBoundingClientRect().left||e.target===d&&e.clientX>d.getBoundingClientRect().right)d.close()}
 
 function providerBox(){
@@ -616,21 +663,41 @@ async function executeTask(v){
  if(!s.log.length)s.name=v.slice(0,42)
  const m={user:v,agent:t('agentNames')[s.agent],reply:t('working')}
  s.log.push(m);s.draft='';s.steps=0;draw()
+ clearInterval(progTimer)
+ progTimer=setInterval(async()=>{
+  try{const pr=await api({action:'progress'});if(pr&&pr.text&&working){m.reply=pr.text;draw()}}catch{}
+ },650)
  try{
- const data=await api({action:'chat',session:target.sid,model:modelIDs[target.model],text:v,profile:t('agentNames')[target.agent]+' Reply in '+langMeta().ai+' unless the user writes in another language. '+state.memory,disabled:state.disabled.map(i=>tools[i])})
+ const data=await api({action:'chat',session:target.sid,model:modelIDs[target.model],maxSteps:state.maxSteps||100,text:v,profile:t('agentNames')[target.agent]+' Reply in '+langMeta().ai+' unless the user writes in another language. '+state.memory,disabled:state.disabled.map(i=>typeof i==='number'?tools[i]:i)})
  m.reply=(data.calls.length?data.calls.join(' → ')+'\n\n':'')+data.reply
  target.steps=data.calls.length
  }catch(e){m.reply=t('error')+' · '+e.message}
- finally{working=false;draw()}
+ finally{clearInterval(progTimer);working=false;draw()}
 }
 async function init(){
  applyLang()
+ const fx=document.createElement('button');fx.className='focus-exit';fx.textContent='F11 / Esc · Exit Focus';fx.onclick=toggleFocusMode;document.body.append(fx)
+ const ft=document.querySelector('footer'),cnt=$('count')
+ if(ft&&cnt){const zb=document.createElement('span');zb.className='zoombar';zb.innerHTML='<button onclick="adjustZoom(-10)" title="Zoom out">A−</button><button id=zoomPct onclick="adjustZoom(0,true)" title="Reset zoom">100%</button><button onclick="adjustZoom(10)" title="Zoom in">A+</button>';ft.insertBefore(zb,cnt)}
  if(live){
  document.title='Vaio Agent'
  $('btnAttach').hidden=true
  try{const info=await api({action:'status'});cwd=info.cwd;ready=info.ready;badge()
+ if(info.max_steps)state.maxSteps=info.max_steps
  if(!modelIDs.includes(info.model)){models.push(info.model);modelIDs.push(info.model)}
  hydrating=true
+ try{
+  const p=await api({action:'prefs'})
+  if(p){
+   if(p.zoom)applyZoom(p.zoom)
+   if(p.max_steps)state.maxSteps=p.max_steps
+   if(typeof p.sidebar==='boolean'){state.sidebar=p.sidebar;if(!p.sidebar)document.body.classList.add('closed')}
+   if(p.memory)state.memory=p.memory
+   if(Array.isArray(p.disabled))state.disabled=p.disabled.map(n=>typeof n==='string'?tools.indexOf(n):n).filter(i=>i>=0)
+   if(Array.isArray(p.jobs))state.jobs=p.jobs.map(j=>({v:j.text||j.v||'',time:j.time||'09:00'}))
+   if(p.model&&!modelIDs.includes(p.model)){models.push(p.model);modelIDs.push(p.model)}
+  }
+ }catch{}
  try{
   const saved=await api({action:'sessions'})
   if(saved&&Array.isArray(saved.items)&&saved.items.length){

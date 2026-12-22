@@ -25,6 +25,7 @@ func randomID() string {
 	}
 	return hex.EncodeToString(b[:])
 }
+
 type webSessionsStore struct {
 	Items     []json.RawMessage    `json:"items,omitempty"`
 	Tabs      []int                `json:"tabs,omitempty"`
@@ -69,15 +70,35 @@ func saveWebSessions(path string, st webSessionsStore) error {
 
 func webHandler(addr, token string, c config, store func(string) error) http.Handler {
 	var mu sync.Mutex
+	var progMu sync.Mutex
+	liveProgress := ""
+	setProgress := func(s string) {
+		progMu.Lock()
+		liveProgress = s
+		progMu.Unlock()
+	}
+	getProgress := func() string {
+		progMu.Lock()
+		defer progMu.Unlock()
+		return liveProgress
+	}
+
 	type request struct {
-		Action, Key, Model, Text, Session, Profile string
-		Disabled                                   []string
-		Items                                      []json.RawMessage
-		Tabs                                       []int
-		Active                                     int
+		Action, Key, Model, Text, Session, Profile, CWD string
+		Disabled                                        []string
+		Items                                           []json.RawMessage
+		Tabs                                            []int
+		Active                                          int
+		MaxSteps                                        int
+		Prefs                                           *uiPrefs
 	}
 	sessPath, _ := uiSessionsPath()
+	prefsPath, _ := uiPrefsPath()
 	disk := loadWebSessions(sessPath)
+	prefs := loadUIPrefs(prefsPath)
+	if prefs.MaxSteps < 10 || prefs.MaxSteps > 200 {
+		prefs.MaxSteps = defaultMaxSteps
+	}
 	histories := disk.Histories
 	persistDisk := func() {
 		disk.Histories = histories
@@ -98,25 +119,62 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 			return
 		}
 		if r.Method != "POST" || r.URL.Path != "/agent" || r.Header.Get("Origin") != "http://"+addr || r.Header.Get("Authorization") != "Bearer "+token {
-			http.Error(w, "Yetkisiz", 403)
+			http.Error(w, "Unauthorized", 403)
 			return
 		}
-		if !mu.TryLock() {
-			http.Error(w, "Ajan meşgul.", 409)
-			return
-		}
-		defer mu.Unlock()
 		var x request
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&x) != nil {
-			http.Error(w, "İstek okunamadı.", 400)
+			http.Error(w, "Invalid request.", 400)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		answer := func(v any) { json.NewEncoder(w).Encode(v) }
+
+		// Allow progress polling even while a chat turn holds mu.
+		if x.Action == "progress" {
+			answer(map[string]string{"text": getProgress()})
+			return
+		}
+
+		if !mu.TryLock() {
+			http.Error(w, "Agent is busy.", 409)
+			return
+		}
+		defer mu.Unlock()
+
 		switch x.Action {
 		case "status":
 			cwd, _ := os.Getwd()
-			answer(map[string]any{"ready": c.Key != "", "cwd": cwd, "model": c.Model})
+			answer(map[string]any{"ready": c.Key != "", "cwd": cwd, "model": c.Model, "version": appVersion, "max_steps": prefs.MaxSteps})
+		case "prefs":
+			answer(prefs)
+		case "save_prefs":
+			if x.Prefs != nil {
+				p := *x.Prefs
+				if p.Zoom < 75 || p.Zoom > 175 {
+					p.Zoom = 100
+				}
+				if p.MaxSteps < 10 || p.MaxSteps > 200 {
+					p.MaxSteps = defaultMaxSteps
+				}
+				prefs = p
+				if prefsPath != "" {
+					_ = saveUIPrefs(prefsPath, prefs)
+				}
+			}
+			answer(true)
+		case "set_cwd":
+			dir := strings.TrimSpace(x.CWD)
+			if dir == "" {
+				http.Error(w, "Folder path is empty.", 400)
+				return
+			}
+			if err := os.Chdir(dir); err != nil {
+				http.Error(w, "Could not open folder: "+err.Error(), 400)
+				return
+			}
+			cwd, _ := os.Getwd()
+			answer(map[string]string{"cwd": cwd})
 		case "sessions":
 			answer(map[string]any{"items": disk.Items, "tabs": disk.Tabs, "active": disk.Active})
 		case "save_sessions":
@@ -128,11 +186,11 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 		case "key":
 			k := strings.TrimSpace(x.Key)
 			if k != "" && (len(k) > 4096 || strings.IndexFunc(k, func(r rune) bool { return r < 33 || r > 126 }) >= 0) {
-				http.Error(w, "Geçersiz anahtar biçimi.", 400)
+				http.Error(w, "Invalid API key format.", 400)
 				return
 			}
 			if e := store(k); e != nil {
-				http.Error(w, "Anahtar kaydedilemedi.", 500)
+				http.Error(w, "Could not save key.", 500)
 				return
 			}
 			c.Key = k
@@ -143,11 +201,15 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 			answer(true)
 		case "chat":
 			if c.Key == "" || x.Session == "" || len(x.Session) > 80 || strings.TrimSpace(x.Text) == "" {
-				http.Error(w, "Anahtar veya mesaj eksik.", 400)
+				http.Error(w, "Key or message missing.", 400)
 				return
 			}
 			if x.Model != "" {
 				c.Model = x.Model
+			}
+			maxSteps := prefs.MaxSteps
+			if x.MaxSteps >= 10 && x.MaxSteps <= 200 {
+				maxSteps = x.MaxSteps
 			}
 			h := histories[x.Session]
 			if len(h) == 0 {
@@ -158,9 +220,13 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 			for _, v := range x.Disabled {
 				disabled[v] = true
 			}
-			next, e := turn(c, append(h, message{Role: "user", Content: x.Text}))
+			setProgress("Working…")
+			next, e := turnWithLimit(c, append(h, message{Role: "user", Content: x.Text}), maxSteps, func(step int, name string) {
+				setProgress(fmt.Sprintf("Working…  [%d/%d] %s", step, maxSteps, name))
+			})
+			setProgress("")
 			if e != nil {
-				http.Error(w, e.Error()+" • Tamamlanan işlemler geri alınmadı.", 502)
+				http.Error(w, e.Error()+" • Completed actions were not rolled back.", 502)
 				return
 			}
 			histories[x.Session] = next
@@ -173,27 +239,28 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 			}
 			answer(map[string]any{"reply": next[len(next)-1].Content, "calls": calls})
 		default:
-			http.Error(w, "İşlem bulunamadı", 404)
+			http.Error(w, "Unknown action", 404)
 		}
 	})
 }
+
 func serve(c config) {
 	if cwd, err := os.Getwd(); err == nil && strings.EqualFold(cwd, filepath.Join(os.Getenv("SystemRoot"), "System32")) {
 		exe, err := os.Executable()
 		if err != nil || os.Chdir(filepath.Dir(exe)) != nil {
-			fmt.Println("Çalışma klasörü açılamadı.")
+			fmt.Println("Could not open working directory.")
 			return
 		}
 	}
 	l, e := net.Listen("tcp4", "127.0.0.1:0")
 	if e != nil {
-		fmt.Println("Yerel arayüz açılamadı.", e)
+		fmt.Println("Could not start local web UI:", e)
 		return
 	}
 	token := randomID()
 	addr := l.Addr().String()
 	url := "http://" + addr + "/#" + token
-	fmt.Println("Tam yetki • Komutlar ve dosya yazma işlemleri onaysız çalışır.\nBu özel bağlantıyı paylaşmayın. Çıkış için Ctrl+C.\n", url)
+	fmt.Println("Full access • Commands and file writes run without confirmation.\nDo not share this private link. Press Ctrl+C to exit.\n", url)
 	server := http.Server{Handler: webHandler(addr, token, c, storeKey), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second}
 	go openPage(url)
 	fmt.Println(server.Serve(l))

@@ -63,7 +63,7 @@ func setup(web bool) (config, error) {
 	b, err := os.ReadFile(path)
 	if err == nil {
 		if json.Unmarshal(b, &disk) != nil {
-			return disk, fmt.Errorf("config.json biçimini kontrol edin")
+			return disk, fmt.Errorf("check config.json format")
 		}
 	} else if !os.IsNotExist(err) {
 		return disk, err
@@ -80,7 +80,7 @@ func setup(web bool) (config, error) {
 	}
 	u, err := url.Parse(c.URL)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return c, fmt.Errorf("geçerli bir HTTPS temel adresi girin")
+		return c, fmt.Errorf("enter a valid HTTPS base URL")
 	}
 	if c.URL == base && (web || c.Key == "") {
 		if key := loadKey(); key != "" {
@@ -89,7 +89,7 @@ func setup(web bool) (config, error) {
 	}
 	if web {
 		if c.URL != base {
-			return c, fmt.Errorf("arayüz için yalnızca OpenCode Go adresi kullanılabilir")
+			return c, fmt.Errorf("only the OpenCode Go endpoint is supported for the UI")
 		}
 		if c.Model == "" {
 			c.Model = "deepseek-v4.1-flash"
@@ -98,9 +98,9 @@ func setup(web bool) (config, error) {
 	}
 	fmt.Println("API •", c.URL)
 	if c.Key == "" {
-		c.Key = ask("OpenCode anahtarı (ekranda görünür, iptal için Enter): ")
+		c.Key = ask("OpenCode API key (visible on screen, Enter to cancel): ")
 		if c.Key == "" {
-			return c, fmt.Errorf("anahtar eksik")
+			return c, fmt.Errorf("API key missing")
 		}
 		if c.URL == base {
 			if err := storeKey(c.Key); err != nil {
@@ -119,7 +119,7 @@ func setup(web bool) (config, error) {
 	if disk != original {
 		data, _ := json.MarshalIndent(disk, "", "  ")
 		if err = os.WriteFile(path, data, 0600); err != nil {
-			return c, fmt.Errorf("ayarlar kaydedilemedi: %w", err)
+			return c, fmt.Errorf("failed to save settings: %w", err)
 		}
 	}
 	return c, nil
@@ -228,7 +228,7 @@ func turnWithLimit(c config, h []message, maxSteps int, onStep func(step int, na
 	}
 }
 
-const help = "/help  /model <ad>  /auto  /clear  /save [dosya.md|dosya.json]  /exit  /quit"
+const help = "/help  /model <name>  /auto  /clear  /save [file.md|file.json]  /exit  /quit"
 
 func save(path string, h []message) error {
 	if path == "" {
@@ -253,7 +253,7 @@ func save(path string, h []message) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println("Dosya:", path)
+	fmt.Println("Saved:", path)
 	return e
 }
 func main() {
@@ -265,7 +265,7 @@ func main() {
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--help" {
-		fmt.Println("Kullanım: vaio_agent [--gui | --web | --cli | --version | --help]")
+		fmt.Println("Usage: vaio_agent [--gui | --web | --cli | --version | --help]")
 		fmt.Println(help)
 		return
 	}
@@ -285,7 +285,7 @@ func main() {
 	web := mode != "cli"
 	c, err := setup(web)
 	if err != nil {
-		fmt.Println("Kurulum hatası:", err)
+		fmt.Println("Setup error:", err)
 		os.Exit(1)
 	}
 	if mode == "gui" {
@@ -299,11 +299,11 @@ func main() {
 		serve(c)
 		return
 	}
-	fmt.Println(c.Model, " • Tam yetki, onaysız • /help\nDosya ve komut sonuçları API'ye iletilir.")
+	fmt.Println(c.Model, " • Full access, no prompts • /help\nFile and shell outputs may be sent to the API.")
 	start := message{Role: "system", Content: instructions}
 	h := []message{start}
 	for {
-		s := ask("\nSiz › ")
+		s := ask("\nYou › ")
 		cmd, arg, _ := strings.Cut(s, " ")
 		arg = strings.TrimSpace(arg)
 		switch cmd {
@@ -316,17 +316,17 @@ func main() {
 		case "/clear":
 			sessionID = fmt.Sprintf("vaio-%d-%d", os.Getpid(), time.Now().UnixNano())
 			h = []message{start}
-			fmt.Println("Geçmiş temizlendi.")
+			fmt.Println("History cleared.")
 		case "/model":
 			if arg != "" {
 				c.Model = arg
 			}
 			fmt.Println("Model:", c.Model)
 		case "/auto":
-			fmt.Println("Tam yetki • Otomatik çalıştırma açık")
+			fmt.Println("Full access • Unattended execution enabled")
 		case "/save":
 			if e := save(arg, h); e != nil {
-				fmt.Println("Kaydedilemedi:", e)
+				fmt.Println("Save failed:", e)
 			}
 		default:
 			if strings.HasPrefix(s, "/") {
@@ -335,7 +335,7 @@ func main() {
 			}
 			next, e := turn(c, append(h, message{Role: "user", Content: s}))
 			if e != nil {
-				fmt.Println("Hata:", e, "• Bu tur geçmişe eklenmedi. Yapılan işlemler geri alınmadı.")
+				fmt.Println("Error:", e, "• Turn not added to history. Completed actions were not rolled back.")
 			} else {
 				h = next
 			}
