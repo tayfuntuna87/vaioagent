@@ -59,6 +59,7 @@ type uiPrefs struct {
 	Memory   string   `json:"memory,omitempty"`
 	Disabled []string `json:"disabled,omitempty"`
 	Jobs     []uiJob  `json:"jobs,omitempty"`
+	Lang     string   `json:"lang,omitempty"`
 }
 
 type uiState struct {
@@ -77,6 +78,7 @@ type uiState struct {
 	Ready    bool
 	Working  bool
 	Status   string
+	Lang     string
 }
 
 func newSessionID() string {
@@ -295,6 +297,7 @@ func (st *uiState) prefs() uiPrefs {
 		Memory:   st.Memory,
 		Disabled: dis,
 		Jobs:     append([]uiJob(nil), st.Jobs...),
+		Lang:     curLang,
 	}
 }
 

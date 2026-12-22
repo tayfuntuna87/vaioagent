@@ -615,10 +615,10 @@ func saveFileDialog(hwnd uintptr, defaultName string, md bool) (string, bool) {
 	var filter string
 	var defExt string
 	if md {
-		filter = "Markdown (*.md)\x00*.md\x00Tüm dosyalar (*.*)\x00*.*\x00\x00"
+		filter = "Markdown (*.md)\x00*.md\x00" + T("All files") + " (*.*)\x00*.*\x00\x00"
 		defExt = "md"
 	} else {
-		filter = "JSON (*.json)\x00*.json\x00Tüm dosyalar (*.*)\x00*.*\x00\x00"
+		filter = "JSON (*.json)\x00*.json\x00" + T("All files") + " (*.*)\x00*.*\x00\x00"
 		defExt = "json"
 	}
 	filterBuf := utf16.Encode([]rune(filter))
@@ -629,7 +629,7 @@ func saveFileDialog(hwnd uintptr, defaultName string, md bool) (string, bool) {
 	ofn.NFilterIndex = 1
 	ofn.LpstrFile = &buf[0]
 	ofn.NMaxFile = uint32(len(buf))
-	ofn.LpstrTitle = u16("Oturumu dışa aktar")
+	ofn.LpstrTitle = u16(T("Export session"))
 	ofn.Flags = ofnOverwritePrompt | ofnNoChangeDir | ofnPathMustExist
 	ofn.LpstrDefExt = u16(defExt)
 	ok, _, _ := procGetSaveFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))

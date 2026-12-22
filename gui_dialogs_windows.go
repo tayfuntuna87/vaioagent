@@ -342,9 +342,9 @@ func modalWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 
 func (a *guiApp) openSettingsDialog() {
 	var edKey, edModel, edNote uintptr
-	keyStatus := "Enter your OpenCode Go API key."
+	keyStatus := T("Enter your OpenCode Go API key.")
 	if a.st.Ready {
-		keyStatus = "Key saved (encrypted with Windows DPAPI). Enter a new key to replace it."
+		keyStatus = T("Key saved (encrypted with Windows DPAPI). Enter a new key to replace it.")
 	}
 
 	wa := a.activeWorkArea()
@@ -364,7 +364,7 @@ func (a *guiApp) openSettingsDialog() {
 		dlgH = 720
 	}
 
-	a.runModalRect("Settings • Vaio Agent v"+appVersion, dlgW, dlgH, func(m *modalState) {
+	a.runModalRect(T("Settings • Vaio Agent v")+appVersion, dlgW, dlgH, func(m *modalState) {
 		edKey = m.makeEdit(301, "", 0, 0, 100, 28, esPassword|esAutoHScroll)
 		curModel := ""
 		if cur := a.st.current(); cur.Model >= 0 && cur.Model < len(a.st.ModelIDs) {
@@ -372,7 +372,7 @@ func (a *guiApp) openSettingsDialog() {
 		}
 		edModel = m.makeEdit(302, curModel, 0, 0, 100, 28, esAutoHScroll)
 		edNote = m.makeEdit(303, a.st.Memory, 0, 0, 100, 64, esMultiline|esAutoVScroll|esWantReturn)
-		procSendMessageW.Call(edKey, emSetCueBanner, 1, uintptr(unsafe.Pointer(u16("OpenCode Go API key"))))
+		procSendMessageW.Call(edKey, emSetCueBanner, 1, uintptr(unsafe.Pointer(u16(T("OpenCode Go API key")))))
 		procSetFocus.Call(edKey)
 
 		type sLayout struct {
@@ -499,21 +499,21 @@ func (a *guiApp) openSettingsDialog() {
 
 			// Card 1: OpenCode Go API Key
 			drawRoundBox(hdc, l.c1, 10, colBg, colLine)
-			drawStr(hdc, m.app.fBold, colPurple, "OpenCode Go • API Key", winRect{l.c1.Left + l.innerPad, l.c1.Top + 10, l.c1.Right - l.innerPad, l.c1.Top + 34}, dtLeft|dtVCenter|dtSingleLine)
+			drawStr(hdc, m.app.fBold, colPurple, T("OpenCode Go • API Key"), winRect{l.c1.Left + l.innerPad, l.c1.Top + 10, l.c1.Right - l.innerPad, l.c1.Top + 34}, dtLeft|dtVCenter|dtSingleLine)
 			drawStr(hdc, m.app.fSmall, colDim, keyStatus, winRect{l.c1.Left + l.innerPad, l.c1.Top + 36, l.c1.Right - l.innerPad, l.keyEditRC.Top - 6}, dtLeft|dtWordBreak)
-			m.drawButton(hdc, l.saveKeyRC, "Save key", "save_key", 0, true, s)
+			m.drawButton(hdc, l.saveKeyRC, T("Save key"), "save_key", 0, true, s)
 			if a.st.Ready {
-				m.drawButton(hdc, l.delKeyRC, "Remove", "del_key", 0, false, s)
+				m.drawButton(hdc, l.delKeyRC, T("Remove"), "del_key", 0, false, s)
 			}
 
 			// Card 2: Model selection
 			drawRoundBox(hdc, l.c2, 10, colBg, colLine)
-			drawStr(hdc, m.app.fBold, colText, "Model ID (custom model supported)", winRect{l.c2.Left + l.innerPad, l.c2.Top + 10, l.c2.Right - l.innerPad, l.modelEditRC.Top - 6}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-			m.drawButton(hdc, l.listBtnRC, "List ▾", "pick_model", 0, false, s)
+			drawStr(hdc, m.app.fBold, colText, T("Model ID (custom model supported)"), winRect{l.c2.Left + l.innerPad, l.c2.Top + 10, l.c2.Right - l.innerPad, l.modelEditRC.Top - 6}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+			m.drawButton(hdc, l.listBtnRC, T("List ▾"), "pick_model", 0, false, s)
 
 			// Card 3: Agent Tools (2x2 grid sized strictly inside c3!)
 			drawRoundBox(hdc, l.c3, 10, colBg, colLine)
-			drawStr(hdc, m.app.fBold, colText, "Agent Tools (enable / disable)", winRect{l.c3.Left + l.innerPad, l.c3.Top + 10, l.c3.Right - l.innerPad, l.c3.Top + 34}, dtLeft|dtVCenter|dtSingleLine)
+			drawStr(hdc, m.app.fBold, colText, T("Agent Tools (enable / disable)"), winRect{l.c3.Left + l.innerPad, l.c3.Top + 10, l.c3.Right - l.innerPad, l.c3.Top + 34}, dtLeft|dtVCenter|dtSingleLine)
 			tTop := l.c3.Top + 40
 			tAvailH := l.c3.Bottom - 12 - tTop
 			tGap := int32(10)
@@ -540,62 +540,62 @@ func (a *guiApp) openSettingsDialog() {
 
 			// Card 4: Appearance & Limits
 			drawRoundBox(hdc, l.c4, 10, colBg, colLine)
-			drawStr(hdc, m.app.fBold, colPurple, "Appearance & Limits", winRect{l.c4.Left + l.innerPad, l.c4.Top + 10, l.c4.Right - l.innerPad, l.c4.Top + 34}, dtLeft|dtVCenter|dtSingleLine)
-			drawStr(hdc, m.app.fSmall, colText, fmt.Sprintf("UI Scale: %d%%", a.st.Zoom), l.zoomLblRC, dtLeft|dtVCenter|dtSingleLine)
+			drawStr(hdc, m.app.fBold, colPurple, T("Appearance & Limits"), winRect{l.c4.Left + l.innerPad, l.c4.Top + 10, l.c4.Right - l.innerPad, l.c4.Top + 34}, dtLeft|dtVCenter|dtSingleLine)
+			drawStr(hdc, m.app.fSmall, colText, fmt.Sprintf(T("UI Scale: %d%%"), a.st.Zoom), l.zoomLblRC, dtLeft|dtVCenter|dtSingleLine)
 			m.drawButton(hdc, l.zoomMinRC, "A−", "zoom_out", 0, false, s)
 			m.drawButton(hdc, l.zoomResetRC, "100%", "zoom_reset", 0, false, s)
 			m.drawButton(hdc, l.zoomPlusRC, "A+", "zoom_in", 0, false, s)
 
-			drawStr(hdc, m.app.fSmall, colText, fmt.Sprintf("Max steps: %d", a.st.MaxSteps), l.stepLblRC, dtLeft|dtVCenter|dtSingleLine)
+			drawStr(hdc, m.app.fSmall, colText, fmt.Sprintf(T("Max steps: %d"), a.st.MaxSteps), l.stepLblRC, dtLeft|dtVCenter|dtSingleLine)
 			m.drawButton(hdc, l.stepDecRC, "−5", "steps_dec", 0, false, s)
 			m.drawButton(hdc, l.stepIncRC, "+5", "steps_inc", 0, false, s)
 
-			sideLbl := "Sidebar: Visible"
+			sideLbl := T("Sidebar: Visible")
 			if !a.st.Sidebar {
-				sideLbl = "Sidebar: Hidden"
+				sideLbl = T("Sidebar: Hidden")
 			}
 			m.drawButton(hdc, l.sideBtnRC, sideLbl, "toggle_side", 0, false, s)
 
 			// Card 5: Working Folder
 			drawRoundBox(hdc, l.c5, 10, colBg, colLine)
-			drawStr(hdc, m.app.fBold, colText, "Working Folder", winRect{l.c5.Left + l.innerPad, l.c5.Top + 10, l.c5.Right - l.innerPad, l.cwdBtnRC.Top - 4}, dtLeft|dtVCenter|dtSingleLine)
+			drawStr(hdc, m.app.fBold, colText, T("Working folder"), winRect{l.c5.Left + l.innerPad, l.c5.Top + 10, l.c5.Right - l.innerPad, l.cwdBtnRC.Top - 4}, dtLeft|dtVCenter|dtSingleLine)
 			drawStr(hdc, m.app.fSmall, colDim, a.st.CWD, l.cwdTxtRC, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-			m.drawButton(hdc, l.cwdBtnRC, "Change…", "pick_cwd", 0, false, s)
+			m.drawButton(hdc, l.cwdBtnRC, T("Change…"), "pick_cwd", 0, false, s)
 
 			// Card 6: Memory / Local Note
 			drawRoundBox(hdc, l.c6, 10, colBg, colLine)
-			drawStr(hdc, m.app.fBold, colText, "Memory / Local Note (system prompt)", winRect{l.c6.Left + l.innerPad, l.c6.Top + 10, l.c6.Right - l.innerPad, l.c6.Top + 32}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+			drawStr(hdc, m.app.fBold, colText, T("Memory / Local Note (system prompt)"), winRect{l.c6.Left + l.innerPad, l.c6.Top + 10, l.c6.Right - l.innerPad, l.c6.Top + 32}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 
 			// Bottom action bar (strictly below all cards!)
 			drawHLine(hdc, l.pad, cr.Right-l.pad, l.footerY, colLine)
-			m.drawButton(hdc, l.saveAllBtnRC, "Save & Close", "save_all", 0, true, s)
-			m.drawButton(hdc, l.closeBtnRC, "Close", "close", 0, false, s)
+			m.drawButton(hdc, l.saveAllBtnRC, T("Save & Close"), "save_all", 0, true, s)
+			m.drawButton(hdc, l.closeBtnRC, T("Close"), T("Close"), 0, false, s)
 		}
 
 		saveKeyInput := func(requireNonEmpty bool) bool {
 			k := strings.TrimSpace(getWindowText(edKey))
 			if k == "" {
 				if requireNonEmpty {
-					keyStatus = "Enter your API key first."
+					keyStatus = T("Enter your API key first.")
 					m.redraw()
 					return false
 				}
 				return true
 			}
 			if len(k) > 4096 || strings.IndexFunc(k, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
-				keyStatus = "Invalid API key format."
+				keyStatus = T("Invalid API key format.")
 				m.redraw()
 				return false
 			}
 			if err := storeKey(k); err != nil {
-				keyStatus = "Could not save key: " + err.Error()
+				keyStatus = T("Could not save key: ") + err.Error()
 				m.redraw()
 				return false
 			}
 			a.cfg.Key = k
 			a.st.Ready = true
 			setWindowText(edKey, "")
-			keyStatus = "Key saved and encrypted with DPAPI."
+			keyStatus = T("Key saved and encrypted with DPAPI.")
 			return true
 		}
 
@@ -603,22 +603,22 @@ func (a *guiApp) openSettingsDialog() {
 			switch action {
 			case "save_key":
 				if saveKeyInput(true) {
-					a.showToast("API key saved")
+					a.showToast(T("API key saved"))
 					m.redraw()
 				}
 			case "del_key":
-				if showMsgBox(m.hwnd, "Remove API key", "Remove the saved OpenCode Go API key?", mbYesNo|mbIconWarning) != idYes {
+				if showMsgBox(m.hwnd, T("Remove API key"), T("Remove the saved OpenCode Go API key?"), mbYesNo|mbIconWarning) != idYes {
 					return
 				}
 				if err := storeKey(""); err != nil {
-					keyStatus = "Could not remove key: " + err.Error()
+					keyStatus = T("Could not remove key: ") + err.Error()
 					m.redraw()
 					return
 				}
 				a.cfg.Key = ""
 				a.st.Ready = false
-				keyStatus = "Saved API key removed."
-				a.showToast("API key removed")
+				keyStatus = T("Saved API key removed.")
+				a.showToast(T("API key removed"))
 				m.redraw()
 			case "pick_model":
 				menu, _, _ := procCreatePopupMenu.Call()
@@ -677,13 +677,13 @@ func (a *guiApp) openSettingsDialog() {
 					m.redraw()
 				}
 			case "pick_cwd":
-				if dir, ok := pickFolderDialog(m.hwnd, "Select working folder"); ok {
+				if dir, ok := pickFolderDialog(m.hwnd, T("Select working folder")); ok {
 					if err := os.Chdir(dir); err == nil {
 						a.st.CWD = dir
-						a.showToast("Folder updated")
+						a.showToast(T("Folder updated"))
 						m.redraw()
 					} else {
-						showMsgBox(m.hwnd, "Error", "Could not open folder: "+err.Error(), mbOK|mbIconError)
+						showMsgBox(m.hwnd, T("Error"), T("Could not open folder: ")+err.Error(), mbOK|mbIconError)
 					}
 				}
 			case "save_all":
@@ -699,9 +699,9 @@ func (a *guiApp) openSettingsDialog() {
 				a.st.Memory = strings.TrimSpace(getWindowText(edNote))
 				a.savePrefs()
 				a.saveSessions()
-				a.showToast("Settings saved")
+				a.showToast(T("Settings saved"))
 				m.close()
-			case "close":
+			case T("Close"):
 				m.close()
 			}
 		}
@@ -717,9 +717,9 @@ func (a *guiApp) openSearchDialog() {
 		results = a.st.filterSessions(getWindowText(ed))
 	}
 
-	a.runModal("Search sessions", 460, 420, func(m *modalState) {
+	a.runModal(T("Search sessions"), 460, 420, func(m *modalState) {
 		ed = m.makeEdit(310, "", 0, 0, 100, 30, esAutoHScroll)
-		procSendMessageW.Call(ed, emSetCueBanner, 1, uintptr(unsafe.Pointer(u16("Search sessions… (right-click: delete)"))))
+		procSendMessageW.Call(ed, emSetCueBanner, 1, uintptr(unsafe.Pointer(u16(T("Search sessions… (right-click: delete)")))))
 		procSetFocus.Call(ed)
 		refresh()
 
@@ -735,7 +735,7 @@ func (a *guiApp) openSearchDialog() {
 		m.paintFn = func(m *modalState, hdc uintptr, cr winRect, s func(int) int32) {
 			y := s(58)
 			if len(results) == 0 {
-				drawStr(hdc, m.app.fSmall, colDim, "No matching sessions.", winRect{s(20), y, cr.Right - s(20), y + s(30)}, dtLeft|dtVCenter|dtSingleLine)
+				drawStr(hdc, m.app.fSmall, colDim, T("No matching sessions."), winRect{s(20), y, cr.Right - s(20), y + s(30)}, dtLeft|dtVCenter|dtSingleLine)
 				return
 			}
 			for _, idx := range results {
@@ -743,7 +743,7 @@ func (a *guiApp) openSearchDialog() {
 					break
 				}
 				it := a.st.Items[idx]
-				m.drawListItem(hdc, winRect{s(20), y, cr.Right - s(20), y + s(44)}, it.Name, fmt.Sprintf("%d turns", len(it.Log)), "open", idx, idx == a.st.Active, s)
+				m.drawListItem(hdc, winRect{s(20), y, cr.Right - s(20), y + s(44)}, displayName(it.Name), fmt.Sprintf(T("%d turns"), len(it.Log)), "open", idx, idx == a.st.Active, s)
 				y += s(50)
 			}
 		}
@@ -766,20 +766,20 @@ func (a *guiApp) openSearchDialog() {
 				return
 			}
 			defer procDestroyMenu.Call(menu)
-			procAppendMenuW.Call(menu, mfString, ctxDeleteSession, uintptr(unsafe.Pointer(u16("Delete session"))))
+			procAppendMenuW.Call(menu, mfString, ctxDeleteSession, uintptr(unsafe.Pointer(u16(T("Delete session")))))
 			pt := winPoint{x, y}
 			procClientToScreen.Call(m.hwnd, uintptr(unsafe.Pointer(&pt)))
 			cmd, _, _ := procTrackPopupMenu.Call(menu, tpmReturnCmd|tpmRightBtn, uintptr(pt.X), uintptr(pt.Y), 0, m.hwnd, 0)
 			if cmd == ctxDeleteSession {
 				if a.st.Working {
-					a.showToast("Wait for the current task to finish")
+					a.showToast(T("Wait for the current task to finish"))
 					return
 				}
 				a.st.deleteSession(idx)
 				a.syncEditFromDraft()
 				a.saveSessions()
 				refresh()
-				a.showToast("Session deleted")
+				a.showToast(T("Session deleted"))
 				m.redraw()
 			}
 		}
@@ -789,16 +789,16 @@ func (a *guiApp) openSearchDialog() {
 // ---------- Agents ----------
 
 func (a *guiApp) openAgentsDialog() {
-	a.runModal("Agents", 400, 310, func(m *modalState) {
+	a.runModal(T("Agents"), 400, 310, func(m *modalState) {
 		m.paintFn = func(m *modalState, hdc uintptr, cr winRect, s func(int) int32) {
 			y := s(18)
 			cur := a.st.current()
 			for i, name := range defaultAgents {
-				sub := defaultAgentDs[i]
+				sub := T(defaultAgentDs[i])
 				if cur.Agent == i {
-					sub = "✓ Selected · " + sub
+					sub = T("✓ Selected · ") + sub
 				}
-				m.drawListItem(hdc, winRect{s(20), y, cr.Right - s(20), y + s(48)}, name, sub, "pick", i, cur.Agent == i, s)
+				m.drawListItem(hdc, winRect{s(20), y, cr.Right - s(20), y + s(48)}, T(name), sub, "pick", i, cur.Agent == i, s)
 				y += s(56)
 			}
 		}
@@ -816,9 +816,9 @@ func (a *guiApp) openAgentsDialog() {
 
 func (a *guiApp) openModelsDialog() {
 	var edCustom uintptr
-	a.runModal("Select model", 430, 380, func(m *modalState) {
+	a.runModal(T("Select model"), 430, 380, func(m *modalState) {
 		edCustom = m.makeEdit(320, "", 0, 0, 100, 30, esAutoHScroll)
-		procSendMessageW.Call(edCustom, emSetCueBanner, 1, uintptr(unsafe.Pointer(u16("Custom model ID…"))))
+		procSendMessageW.Call(edCustom, emSetCueBanner, 1, uintptr(unsafe.Pointer(u16(T("Custom model ID…")))))
 		m.layoutFn = func(m *modalState, cr winRect, s func(int) int32) {
 			procMoveWindow.Call(edCustom, uintptr(s(20)), uintptr(cr.Bottom-s(50)), uintptr(cr.w()-s(126)), uintptr(s(30)), 1)
 		}
@@ -831,12 +831,12 @@ func (a *guiApp) openModelsDialog() {
 				}
 				sub := a.st.ModelIDs[i]
 				if cur.Model == i {
-					sub = "✓ Selected · " + sub
+					sub = T("✓ Selected · ") + sub
 				}
 				m.drawListItem(hdc, winRect{s(20), y, cr.Right - s(20), y + s(44)}, name, sub, "pick", i, cur.Model == i, s)
 				y += s(50)
 			}
-			m.drawButton(hdc, winRect{cr.Right - s(98), cr.Bottom - s(50), cr.Right - s(20), cr.Bottom - s(20)}, "Use", "custom", 0, true, s)
+			m.drawButton(hdc, winRect{cr.Right - s(98), cr.Bottom - s(50), cr.Right - s(20), cr.Bottom - s(20)}, T("Use"), "custom", 0, true, s)
 		}
 		m.clickFn = func(m *modalState, action string, idx int) {
 			if action == "pick" {
@@ -863,16 +863,16 @@ func (a *guiApp) openModelsDialog() {
 // ---------- Tools ----------
 
 func (a *guiApp) openToolsDialog() {
-	a.runModal("Tools", 400, 310, func(m *modalState) {
+	a.runModal(T("Tools"), 400, 310, func(m *modalState) {
 		m.paintFn = func(m *modalState, hdc uintptr, cr winRect, s func(int) int32) {
 			y := s(18)
 			for i, name := range defaultTools {
 				on := !a.st.Disabled[name]
-				stTxt := "Enabled"
+				stTxt := T("Enabled")
 				if !on {
-					stTxt = "Disabled"
+					stTxt = T("Disabled")
 				}
-				m.drawListItem(hdc, winRect{s(20), y, cr.Right - s(20), y + s(48)}, name, stTxt+" · "+defaultToolDs[i], "toggle", i, on, s)
+				m.drawListItem(hdc, winRect{s(20), y, cr.Right - s(20), y + s(48)}, name, stTxt+" · "+T(defaultToolDs[i]), "toggle", i, on, s)
 				y += s(56)
 			}
 		}
@@ -890,51 +890,51 @@ func (a *guiApp) openToolsDialog() {
 
 func (a *guiApp) openSchedulerDialog() {
 	var edJob, edTime uintptr
-	a.runModal("Scheduler (task drafts)", 480, 400, func(m *modalState) {
+	a.runModal(T("Scheduler (task drafts)"), 480, 400, func(m *modalState) {
 		edJob = m.makeEdit(330, "", 0, 0, 100, 30, esAutoHScroll)
 		edTime = m.makeEdit(331, "09:00", 0, 0, 70, 30, esAutoHScroll)
-		procSendMessageW.Call(edJob, emSetCueBanner, 1, uintptr(unsafe.Pointer(u16("Task prompt…"))))
+		procSendMessageW.Call(edJob, emSetCueBanner, 1, uintptr(unsafe.Pointer(u16(T("Task prompt…")))))
 		m.layoutFn = func(m *modalState, cr winRect, s func(int) int32) {
 			procMoveWindow.Call(edJob, uintptr(s(20)), uintptr(s(40)), uintptr(cr.w()-s(190)), uintptr(s(30)), 1)
 			procMoveWindow.Call(edTime, uintptr(cr.w()-s(162)), uintptr(s(40)), uintptr(s(70)), uintptr(s(30)), 1)
 		}
 		m.paintFn = func(m *modalState, hdc uintptr, cr winRect, s func(int) int32) {
-			drawStr(hdc, m.app.fSmall, colDim, "Drafts are saved locally and do not run in the background.", winRect{s(20), s(14), cr.Right - s(20), s(36)}, dtLeft|dtVCenter|dtSingleLine)
-			m.drawButton(hdc, winRect{cr.Right - s(84), s(40), cr.Right - s(20), s(70)}, "Add", "add", 0, true, s)
+			drawStr(hdc, m.app.fSmall, colDim, T("Drafts are saved locally and do not run in the background."), winRect{s(20), s(14), cr.Right - s(20), s(36)}, dtLeft|dtVCenter|dtSingleLine)
+			m.drawButton(hdc, winRect{cr.Right - s(84), s(40), cr.Right - s(20), s(70)}, T("Add"), T("Add"), 0, true, s)
 			y := s(84)
 			if len(a.st.Jobs) == 0 {
-				drawStr(hdc, m.app.fSmall, colDim, "No task drafts saved.", winRect{s(20), y, cr.Right - s(20), y + s(30)}, dtLeft|dtVCenter|dtSingleLine)
+				drawStr(hdc, m.app.fSmall, colDim, T("No task drafts saved."), winRect{s(20), y, cr.Right - s(20), y + s(30)}, dtLeft|dtVCenter|dtSingleLine)
 				return
 			}
 			for i, j := range a.st.Jobs {
 				if y+s(46) > cr.Bottom-s(16) {
 					break
 				}
-				m.drawListItem(hdc, winRect{s(20), y, cr.Right - s(84), y + s(44)}, j.Text, "Daily · "+j.Time+" · Load draft", "use", i, false, s)
-				m.drawButton(hdc, winRect{cr.Right - s(76), y + s(6), cr.Right - s(20), y + s(38)}, "Del", "del", i, false, s)
+				m.drawListItem(hdc, winRect{s(20), y, cr.Right - s(84), y + s(44)}, j.Text, T("Daily · ")+j.Time+T(" · Load draft"), T("Use"), i, false, s)
+				m.drawButton(hdc, winRect{cr.Right - s(76), y + s(6), cr.Right - s(20), y + s(38)}, T("Del"), T("Del"), i, false, s)
 				y += s(50)
 			}
 		}
 		m.clickFn = func(m *modalState, action string, idx int) {
 			switch action {
-			case "add":
+			case T("Add"):
 				txt := strings.TrimSpace(getWindowText(edJob))
 				tm := strings.TrimSpace(getWindowText(edTime))
 				if txt == "" || tm == "" {
-					a.showToast("Task and time required")
+					a.showToast(T("Task and time required"))
 					return
 				}
 				a.st.Jobs = append(a.st.Jobs, uiJob{Text: txt, Time: tm})
 				a.savePrefs()
 				setWindowText(edJob, "")
 				m.redraw()
-			case "use":
+			case T("Use"):
 				if idx >= 0 && idx < len(a.st.Jobs) {
 					setWindowText(a.edit, a.st.Jobs[idx].Text)
 					a.st.current().Draft = a.st.Jobs[idx].Text
 					m.close()
 				}
-			case "del":
+			case T("Del"):
 				if idx >= 0 && idx < len(a.st.Jobs) {
 					a.st.Jobs = append(a.st.Jobs[:idx], a.st.Jobs[idx+1:]...)
 					a.savePrefs()
@@ -948,18 +948,18 @@ func (a *guiApp) openSchedulerDialog() {
 // ---------- Files ----------
 
 func (a *guiApp) openFilesDialog() {
-	a.runModal("Files & workspace", 440, 290, func(m *modalState) {
+	a.runModal(T("Files & workspace"), 440, 290, func(m *modalState) {
 		m.paintFn = func(m *modalState, hdc uintptr, cr winRect, s func(int) int32) {
-			drawStr(hdc, m.app.fBold, colText, "Working folder", winRect{s(20), s(16), cr.Right - s(20), s(36)}, dtLeft|dtVCenter|dtSingleLine)
+			drawStr(hdc, m.app.fBold, colText, T("Working folder"), winRect{s(20), s(16), cr.Right - s(20), s(36)}, dtLeft|dtVCenter|dtSingleLine)
 			drawStr(hdc, m.app.fSmall, colDim, a.st.CWD, winRect{s(20), s(38), cr.Right - s(20), s(64)}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-			m.drawListItem(hdc, winRect{s(20), s(74), cr.Right - s(20), s(120)}, "List folder with agent", "Inserts a listing prompt into the input box", "list", 0, false, s)
-			m.drawListItem(hdc, winRect{s(20), s(128), cr.Right - s(20), s(174)}, "Open in Explorer", a.st.CWD, "explorer", 0, false, s)
-			m.drawListItem(hdc, winRect{s(20), s(182), cr.Right - s(20), s(228)}, "Change working folder", "Absolute paths can still access any folder", "pick", 0, false, s)
+			m.drawListItem(hdc, winRect{s(20), s(74), cr.Right - s(20), s(120)}, T("List folder with agent"), T("Inserts a listing prompt into the input box"), "list", 0, false, s)
+			m.drawListItem(hdc, winRect{s(20), s(128), cr.Right - s(20), s(174)}, T("Open in Explorer"), a.st.CWD, "explorer", 0, false, s)
+			m.drawListItem(hdc, winRect{s(20), s(182), cr.Right - s(20), s(228)}, T("Change working folder"), T("Absolute paths can still access any folder"), "pick", 0, false, s)
 		}
 		m.clickFn = func(m *modalState, action string, idx int) {
 			switch action {
 			case "list":
-				p := "List the files in the current working directory."
+				p := T("List the files in the current working directory.")
 				setWindowText(a.edit, p)
 				a.st.current().Draft = p
 				m.close()
@@ -967,10 +967,10 @@ func (a *guiApp) openFilesDialog() {
 				openInExplorer(a.st.CWD)
 				m.close()
 			case "pick":
-				if dir, ok := pickFolderDialog(m.hwnd, "Select working folder"); ok {
+				if dir, ok := pickFolderDialog(m.hwnd, T("Select working folder")); ok {
 					if err := os.Chdir(dir); err == nil {
 						a.st.CWD = dir
-						a.showToast("Folder updated")
+						a.showToast(T("Folder updated"))
 						m.redraw()
 					}
 				}
@@ -984,24 +984,24 @@ func (a *guiApp) openFilesDialog() {
 func (a *guiApp) openSessionDialog() {
 	var edName uintptr
 	cur := a.st.current()
-	a.runModal("Session details", 440, 320, func(m *modalState) {
-		edName = m.makeEdit(340, cur.Name, 0, 0, 100, 30, esAutoHScroll)
+	a.runModal(T("Session details"), 440, 320, func(m *modalState) {
+		edName = m.makeEdit(340, displayName(cur.Name), 0, 0, 100, 30, esAutoHScroll)
 		m.layoutFn = func(m *modalState, cr winRect, s func(int) int32) {
 			procMoveWindow.Call(edName, uintptr(s(20)), uintptr(s(18)), uintptr(cr.w()-s(146)), uintptr(s(30)), 1)
 		}
 		m.paintFn = func(m *modalState, hdc uintptr, cr winRect, s func(int) int32) {
-			m.drawButton(hdc, winRect{cr.Right - s(118), s(18), cr.Right - s(20), s(48)}, "Rename", "rename", 0, true, s)
-			m.drawListItem(hdc, winRect{s(20), s(66), cr.Right - s(20), s(112)}, "Export Markdown (.md)", fmt.Sprintf("%d turns", len(cur.Log)), "md", 0, false, s)
-			m.drawListItem(hdc, winRect{s(20), s(120), cr.Right - s(20), s(166)}, "Export JSON (.json)", "Export full session log", "json", 0, false, s)
-			m.drawListItem(hdc, winRect{s(20), s(174), cr.Right - s(20), s(220)}, "Clear history", "Deletes messages in this session only", "clear", 0, false, s)
-			m.drawButton(hdc, winRect{cr.Right - s(110), cr.Bottom - s(46), cr.Right - s(20), cr.Bottom - s(14)}, "Close", "close", 0, false, s)
+			m.drawButton(hdc, winRect{cr.Right - s(118), s(18), cr.Right - s(20), s(48)}, T("Rename"), T("Rename"), 0, true, s)
+			m.drawListItem(hdc, winRect{s(20), s(66), cr.Right - s(20), s(112)}, T("Export Markdown (.md)"), fmt.Sprintf(T("%d turns"), len(cur.Log)), "md", 0, false, s)
+			m.drawListItem(hdc, winRect{s(20), s(120), cr.Right - s(20), s(166)}, T("Export JSON (.json)"), T("Export full session log"), "json", 0, false, s)
+			m.drawListItem(hdc, winRect{s(20), s(174), cr.Right - s(20), s(220)}, T("Clear history"), T("Deletes messages in this session only"), "clear", 0, false, s)
+			m.drawButton(hdc, winRect{cr.Right - s(110), cr.Bottom - s(46), cr.Right - s(20), cr.Bottom - s(14)}, T("Close"), T("Close"), 0, false, s)
 		}
 		m.clickFn = func(m *modalState, action string, idx int) {
 			switch action {
-			case "rename":
+			case T("Rename"):
 				a.st.renameSession(a.st.Active, getWindowText(edName))
 				a.saveSessions()
-				a.showToast("Session renamed")
+				a.showToast(T("Session renamed"))
 				m.redraw()
 			case "md":
 				a.exportCurrentSession(true)
@@ -1009,15 +1009,15 @@ func (a *guiApp) openSessionDialog() {
 				a.exportCurrentSession(false)
 			case "clear":
 				if a.st.Working {
-					a.showToast("Wait for the current task to finish")
+					a.showToast(T("Wait for the current task to finish"))
 					return
 				}
 				a.st.clearSession(a.st.Active)
 				a.scrollY = 0
 				a.saveSessions()
-				a.showToast("Session cleared")
+				a.showToast(T("Session cleared"))
 				m.close()
-			case "close":
+			case T("Close"):
 				m.close()
 			}
 		}

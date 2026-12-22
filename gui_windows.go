@@ -134,6 +134,9 @@ func runGUI(c config) bool {
 	pp, _ := uiPrefsPath()
 	sp, _ := uiSessionsPath()
 	prefs := loadUIPrefs(pp)
+	if validLang(prefs.Lang) {
+		setLang(prefs.Lang)
+	}
 	st := newUIState(cwd, c.Model, prefs)
 	loadSessions(sp, st)
 	st.Ready = c.Key != ""
@@ -211,7 +214,7 @@ func runGUI(c config) bool {
 	procUpdateWindow.Call(hwnd)
 
 	if !st.Ready {
-		app.showToast("Enter your OpenCode Go API key to get started.")
+		app.showToast(T("Enter your OpenCode Go API key to get started."))
 		app.openSettingsDialog()
 	}
 
@@ -357,7 +360,7 @@ func (a *guiApp) adjustZoom(delta int, reset bool) {
 	a.rebuildFonts()
 	a.layoutControls()
 	a.savePrefs()
-	a.showToast(fmt.Sprintf("UI scale: %d%%", z))
+	a.showToast(fmt.Sprintf(T("UI Scale: %d%%"), z))
 }
 
 func (a *guiApp) syncDraftFromEdit() {
@@ -390,7 +393,7 @@ func (a *guiApp) toggleFocusMode() {
 			procSetWindowPos.Call(a.hwnd, hwndTop, uintptr(r.Left), uintptr(r.Top), uintptr(r.w()), uintptr(r.h()), swpFrameChanged|swpShowWindow)
 			a.focusMode = true
 			a.layoutControls()
-			a.showToast("Focus Mode • Press F11 or Esc to exit")
+			a.showToast(T("Focus Mode • Press F11 or Esc to exit"))
 		}
 	} else {
 		procSetWindowLongW.Call(a.hwnd, ^uintptr(15), a.savedStyle)
@@ -398,7 +401,7 @@ func (a *guiApp) toggleFocusMode() {
 		procSetWindowPos.Call(a.hwnd, hwndTop, uintptr(r.Left), uintptr(r.Top), uintptr(r.w()), uintptr(r.h()), swpFrameChanged|swpShowWindow)
 		a.focusMode = false
 		a.layoutControls()
-		a.showToast("Focus Mode off")
+		a.showToast(T("Focus Mode off"))
 	}
 	procSetFocus.Call(a.edit)
 	a.redraw()
@@ -522,13 +525,13 @@ func (a *guiApp) paint(hdc uintptr, cr winRect) {
 		// Minimal input bar: subtle exit hint on left + Send on right
 		barRC := winRect{boxX + s(12), boxY + editH + s(14), boxX + boxW - s(12), boxY + boxH - s(4)}
 		hintRC := winRect{barRC.Left, barRC.Top + s(2), barRC.Left + s(180), barRC.Bottom - s(2)}
-		drawStr(hdc, a.fSmall, colDim, "F11 / Esc · Exit Focus", hintRC, dtLeft|dtVCenter|dtSingleLine)
+		drawStr(hdc, a.fSmall, colDim, T("F11 / Esc · Exit Focus"), hintRC, dtLeft|dtVCenter|dtSingleLine)
 		a.addHit(hintRC, "focus_mode", 0, idcHand)
 
 		sendW := s(84)
 		sendRC := winRect{barRC.Right - sendW, barRC.Top + s(2), barRC.Right, barRC.Bottom - s(2)}
 		sendBg := colPurple
-		sendLabel := "Send"
+		sendLabel := T("Send")
 		sendFg := colPurpleInk
 		if a.st.Working {
 			sendBg = colCard
@@ -539,7 +542,7 @@ func (a *guiApp) paint(hdc uintptr, cr winRect) {
 		}
 		drawRoundBox(hdc, sendRC, s(8), sendBg, 0xFFFFFFFF)
 		drawStr(hdc, a.fBold, sendFg, sendLabel, sendRC, dtCenter|dtVCenter|dtSingleLine)
-		a.addHit(sendRC, "send", 0, idcHand)
+		a.addHit(sendRC, T("Send"), 0, idcHand)
 
 		// Fullscreen chat / hero stage
 		a.stageRect = winRect{0, s(8), cr.w(), boxY - s(10)}
@@ -654,7 +657,7 @@ func (a *guiApp) paintSidebar(hdc uintptr, rc winRect, s func(int) int32) {
 		bg = colPurpleHi
 	}
 	drawRoundBox(hdc, newBtn, s(8), bg, 0xFFFFFFFF)
-	drawStr(hdc, a.fBold, colPurpleInk, "+  New session", newBtn, dtCenter|dtVCenter|dtSingleLine)
+	drawStr(hdc, a.fBold, colPurpleInk, T("+  New session"), newBtn, dtCenter|dtVCenter|dtSingleLine)
 	a.addHit(newBtn, "fresh", 0, idcHand)
 	y += s(48)
 
@@ -663,11 +666,11 @@ func (a *guiApp) paintSidebar(hdc uintptr, rc winRect, s func(int) int32) {
 		label  string
 		action string
 	}{
-		{"Search  (Ctrl+K)", "search"},
-		{"Agents", "agents"},
-		{"Tools", "tools"},
-		{"Scheduler", "scheduler"},
-		{"Files", "files"},
+		{T("Search  (Ctrl+K)"), "search"},
+		{T("Agents"), T("Agents")},
+		{T("Tools"), T("Tools")},
+		{T("Scheduler"), T("Scheduler")},
+		{T("Files"), T("Files")},
 	}
 	for _, it := range navItems {
 		r := winRect{pad, y, rc.Right - pad, y + s(32)}
@@ -683,14 +686,14 @@ func (a *guiApp) paintSidebar(hdc uintptr, rc winRect, s func(int) int32) {
 	drawHLine(hdc, pad, rc.Right-pad, y, colLine)
 	y += s(10)
 
-	drawStr(hdc, a.fSmall, colDim, "Recent sessions", winRect{pad + s(6), y, rc.Right - pad, y + s(20)}, dtLeft|dtVCenter|dtSingleLine)
+	drawStr(hdc, a.fSmall, colDim, T("Recent sessions"), winRect{pad + s(6), y, rc.Right - pad, y + s(20)}, dtLeft|dtVCenter|dtSingleLine)
 	y += s(24)
 
 	bottomReserve := s(54)
 	maxListY := rc.Bottom - bottomReserve
 	indices := a.st.filterSessions("")
 	if len(indices) == 0 {
-		drawStr(hdc, a.fSmall, colDim, "No sessions yet", winRect{pad + s(6), y, rc.Right - pad, y + s(24)}, dtLeft|dtVCenter|dtSingleLine)
+		drawStr(hdc, a.fSmall, colDim, T("No sessions yet"), winRect{pad + s(6), y, rc.Right - pad, y + s(24)}, dtLeft|dtVCenter|dtSingleLine)
 	} else {
 		for _, idx := range indices {
 			if y+s(30) > maxListY {
@@ -702,7 +705,7 @@ func (a *guiApp) paintSidebar(hdc uintptr, rc winRect, s func(int) int32) {
 			} else if a.isHover(len(a.hits)) {
 				drawRoundBox(hdc, r, s(7), colHover, 0xFFFFFFFF)
 			}
-			name := a.st.Items[idx].Name
+			name := displayName(a.st.Items[idx].Name)
 			drawStr(hdc, a.fSmall, colText, name, winRect{r.Left + s(10), r.Top, r.Right - s(8), r.Bottom}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 			a.addHit(r, "session_item", idx, idcHand)
 			y += s(32)
@@ -716,7 +719,7 @@ func (a *guiApp) paintSidebar(hdc uintptr, rc winRect, s func(int) int32) {
 	if a.isHover(len(a.hits)) {
 		drawRoundBox(hdc, setBtn, s(7), colHover, 0xFFFFFFFF)
 	}
-	drawStr(hdc, a.fBold, colText, "⚙  Settings  (Ctrl+,)", winRect{setBtn.Left + s(10), setBtn.Top, setBtn.Right - s(8), setBtn.Bottom}, dtLeft|dtVCenter|dtSingleLine)
+	drawStr(hdc, a.fBold, colText, T("⚙  Settings  (Ctrl+,)"), winRect{setBtn.Left + s(10), setBtn.Top, setBtn.Right - s(8), setBtn.Bottom}, dtLeft|dtVCenter|dtSingleLine)
 	a.addHit(setBtn, "settings", 0, idcHand)
 }
 
@@ -738,17 +741,26 @@ func (a *guiApp) paintTabs(hdc uintptr, rc winRect, s func(int) int32) {
 	if a.isHover(len(a.hits)) {
 		drawRoundBox(hdc, sessRC, s(6), colHover, 0xFFFFFFFF)
 	}
-	drawStr(hdc, a.fSmall, colDim, "Session", sessRC, dtCenter|dtVCenter|dtSingleLine)
+	drawStr(hdc, a.fSmall, colDim, T("Session"), sessRC, dtCenter|dtVCenter|dtSingleLine)
 	a.addHit(sessRC, "session_info", 0, idcHand)
 
-	statusText := "Key required"
+	langW := s(56)
+	langRC := winRect{sessRC.Left - langW - s(4), rc.Top + s(6), sessRC.Left - s(4), rc.Bottom - s(6)}
+	langBtnRC = langRC
+	if a.isHover(len(a.hits)) {
+		drawRoundBox(hdc, langRC, s(6), colHover, 0xFFFFFFFF)
+	}
+	drawStr(hdc, a.fSmall, colDim, strings.ToUpper(curLang)+" ▾", langRC, dtCenter|dtVCenter|dtSingleLine)
+	a.addHit(langRC, "lang_menu", 0, idcHand)
+
+	statusText := T("Key required")
 	dotCol := colAmber
 	if a.st.Ready {
-		statusText = "Ready"
+		statusText = T("Ready")
 		dotCol = colGreen
 	}
 	statusW := measureStrWidth(hdc, a.fSmall, "OpenCode Go · "+statusText) + s(28)
-	statusRC := winRect{sessRC.Left - statusW - s(8), rc.Top + s(6), sessRC.Left - s(8), rc.Bottom - s(6)}
+	statusRC := winRect{langRC.Left - statusW - s(8), rc.Top + s(6), langRC.Left - s(8), rc.Bottom - s(6)}
 	if statusRC.Left > x+s(90) {
 		if a.isHover(len(a.hits)) {
 			drawRoundBox(hdc, statusRC, s(6), colHover, 0xFFFFFFFF)
@@ -760,7 +772,7 @@ func (a *guiApp) paintTabs(hdc uintptr, rc winRect, s func(int) int32) {
 
 	maxTabX := statusRC.Left - s(40)
 	if statusRC.Left <= x+s(90) {
-		maxTabX = sessRC.Left - s(40)
+		maxTabX = langRC.Left - s(40)
 	}
 
 	tabW := s(165)
@@ -794,7 +806,7 @@ func (a *guiApp) paintTabs(hdc uintptr, rc winRect, s func(int) int32) {
 			textCol = colText
 		}
 		titleRC := winRect{tabRC.Left + s(10), tabRC.Top, tabRC.Right - s(28), tabRC.Bottom}
-		drawStr(hdc, a.fSmall, textCol, a.st.Items[idx].Name, titleRC, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+		drawStr(hdc, a.fSmall, textCol, displayName(a.st.Items[idx].Name), titleRC, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 		a.addHit(titleRC, "select_tab", idx, idcHand)
 
 		closeRC := winRect{tabRC.Right - s(24), tabRC.Top + s(9), tabRC.Right - s(4), tabRC.Bottom - s(9)}
@@ -851,7 +863,7 @@ func (a *guiApp) paintHero(hdc uintptr, rc winRect, s func(int) int32) {
 
 		titleY := topY + drawH + s(6)
 		titleRC := winRect{rc.Left + s(20), titleY, rc.Right - s(20), titleY + s(44)}
-		drawStr(hdc, a.fTitle, colText, "What should we do today?", titleRC, dtCenter|dtVCenter|dtSingleLine)
+		drawStr(hdc, a.fTitle, colText, T("What should we do today?"), titleRC, dtCenter|dtVCenter|dtSingleLine)
 		by := titleY + s(44) + s(18)
 
 		btnW := s(150)
@@ -871,7 +883,7 @@ func (a *guiApp) paintHero(hdc uintptr, rc winRect, s func(int) int32) {
 				border = colPurple
 			}
 			drawRoundBox(hdc, br, s(9), bg, border)
-			drawStr(hdc, a.fBody, colText, title, br, dtCenter|dtVCenter|dtSingleLine|dtEndEllipsis)
+			drawStr(hdc, a.fBody, colText, T(title), br, dtCenter|dtVCenter|dtSingleLine|dtEndEllipsis)
 			a.addHit(br, "preset", i, idcHand)
 			bx += btnW + gap
 		}
@@ -881,7 +893,7 @@ func (a *guiApp) paintHero(hdc uintptr, rc winRect, s func(int) int32) {
 	cy -= s(16)
 	drawVLogo(hdc, cx-s(36), cy-s(96), s(72), s(56), colPurple)
 	titleRC := winRect{rc.Left + s(20), cy - s(26), rc.Right - s(20), cy + s(22)}
-	drawStr(hdc, a.fTitle, colText, "What should we do today?", titleRC, dtCenter|dtVCenter|dtSingleLine)
+	drawStr(hdc, a.fTitle, colText, T("What should we do today?"), titleRC, dtCenter|dtVCenter|dtSingleLine)
 
 	btnW := s(150)
 	gap := s(14)
@@ -901,7 +913,7 @@ func (a *guiApp) paintHero(hdc uintptr, rc winRect, s func(int) int32) {
 			border = colPurple
 		}
 		drawRoundBox(hdc, br, s(9), bg, border)
-		drawStr(hdc, a.fBody, colText, title, br, dtCenter|dtVCenter|dtSingleLine|dtEndEllipsis)
+		drawStr(hdc, a.fBody, colText, T(title), br, dtCenter|dtVCenter|dtSingleLine|dtEndEllipsis)
 		a.addHit(br, "preset", i, idcHand)
 		bx += btnW + gap
 	}
@@ -977,7 +989,7 @@ func (a *guiApp) paintChat(hdc uintptr, rc winRect, cur *uiSession, s func(int) 
 		hdrRC := winRect{baseX, y, baseX + maxW, y + s(20)}
 		if hdrRC.Bottom >= rc.Top && hdrRC.Top <= rc.Bottom {
 			drawStr(hdc, a.fBold, colPurple, "Vaio", hdrRC, dtLeft|dtVCenter|dtSingleLine)
-			sub := fmt.Sprintf("  ·  %s  ·  OpenCode Go", m.Agent)
+			sub := fmt.Sprintf("  ·  %s  ·  OpenCode Go", T(m.Agent))
 			vw := measureStrWidth(hdc, a.fBold, "Vaio")
 			drawStr(hdc, a.fSmall, colDim, sub, winRect{baseX + vw, y, baseX + maxW, y + s(20)}, dtLeft|dtVCenter|dtSingleLine)
 		}
@@ -1013,14 +1025,14 @@ func (a *guiApp) paintChat(hdc uintptr, rc winRect, cur *uiSession, s func(int) 
 			if a.isHover(len(a.hits)) {
 				drawRoundBox(hdc, cpRC, s(5), colHover, 0xFFFFFFFF)
 			}
-			drawStr(hdc, a.fSmall, colDim, "Kopyala", cpRC, dtCenter|dtVCenter|dtSingleLine)
+			drawStr(hdc, a.fSmall, colDim, T("Copy"), cpRC, dtCenter|dtVCenter|dtSingleLine)
 			a.addHit(cpRC, "copy_msg", i, idcHand)
 
 			edRC := winRect{baseX + s(72), y, baseX + s(138), y + s(22)}
 			if a.isHover(len(a.hits)) {
 				drawRoundBox(hdc, edRC, s(5), colHover, 0xFFFFFFFF)
 			}
-			drawStr(hdc, a.fSmall, colDim, "Düzenle", edRC, dtCenter|dtVCenter|dtSingleLine)
+			drawStr(hdc, a.fSmall, colDim, T("Edit"), edRC, dtCenter|dtVCenter|dtSingleLine)
 			a.addHit(edRC, "edit_msg", i, idcHand)
 		}
 		y += s(28) + s(14)
@@ -1059,7 +1071,7 @@ func (a *guiApp) paintInputBar(hdc uintptr, rc winRect, s func(int) int32) {
 	sendW := s(74)
 	sendRC := winRect{rc.Right - sendW, rc.Top + s(2), rc.Right, rc.Bottom - s(2)}
 	sendBg := colPurple
-	sendLabel := "Send"
+	sendLabel := T("Send")
 	if a.st.Working {
 		sendBg = colCard
 		sendLabel = "…"
@@ -1072,11 +1084,11 @@ func (a *guiApp) paintInputBar(hdc uintptr, rc winRect, s func(int) int32) {
 	}
 	drawRoundBox(hdc, sendRC, s(8), sendBg, 0xFFFFFFFF)
 	drawStr(hdc, a.fBold, sendFg, sendLabel, sendRC, dtCenter|dtVCenter|dtSingleLine)
-	a.addHit(sendRC, "send", 0, idcHand)
+	a.addHit(sendRC, T("Send"), 0, idcHand)
 
 	// Model selector button
 	cur := a.st.current()
-	mName := "Model"
+	mName := T("Model")
 	if cur.Model >= 0 && cur.Model < len(a.st.Models) {
 		mName = a.st.Models[cur.Model]
 	}
@@ -1094,25 +1106,29 @@ func (a *guiApp) paintInputBar(hdc uintptr, rc winRect, s func(int) int32) {
 
 func (a *guiApp) paintFooter(hdc uintptr, rc winRect, s func(int) int32) {
 	pad := s(12)
-	modeRC := winRect{rc.Left + pad, rc.Top + s(5), rc.Left + s(92), rc.Bottom - s(5)}
+	modeW := measureStrWidth(hdc, a.fSmall, T("Full access")) + s(18)
+	if modeW < s(80) {
+		modeW = s(80)
+	}
+	modeRC := winRect{rc.Left + pad, rc.Top + s(5), rc.Left + pad + modeW, rc.Bottom - s(5)}
 	if a.isHover(len(a.hits)) {
 		drawRoundBox(hdc, modeRC, s(5), colHover, 0xFFFFFFFF)
 	}
-	drawStr(hdc, a.fSmall, colGreen, "Full access", modeRC, dtCenter|dtVCenter|dtSingleLine)
+	drawStr(hdc, a.fSmall, colGreen, T("Full access"), modeRC, dtCenter|dtVCenter|dtSingleLine)
 	a.addHit(modeRC, "mode", 0, idcHand)
 
 	cur := a.st.current()
-	agName := defaultAgents[cur.Agent]
+	agName := T(defaultAgents[cur.Agent])
 	agW := measureStrWidth(hdc, a.fSmall, agName) + s(18)
 	agRC := winRect{modeRC.Right + s(8), rc.Top + s(5), modeRC.Right + s(8) + agW, rc.Bottom - s(5)}
 	if a.isHover(len(a.hits)) {
 		drawRoundBox(hdc, agRC, s(5), colHover, 0xFFFFFFFF)
 	}
 	drawStr(hdc, a.fSmall, colDim, agName, agRC, dtCenter|dtVCenter|dtSingleLine)
-	a.addHit(agRC, "agents", 0, idcHand)
+	a.addHit(agRC, T("Agents"), 0, idcHand)
 
 	// Right side: step counter + zoom controls
-	stepTxt := fmt.Sprintf("%d / %d steps", cur.Steps, a.st.MaxSteps)
+	stepTxt := fmt.Sprintf(T("%d / %d steps"), cur.Steps, a.st.MaxSteps)
 	stepW := measureStrWidth(hdc, a.fSmall, stepTxt) + s(10)
 	stepRC := winRect{rc.Right - pad - stepW, rc.Top + s(5), rc.Right - pad, rc.Bottom - s(5)}
 	drawStr(hdc, a.fSmall, colDim, stepTxt, stepRC, dtRight|dtVCenter|dtSingleLine)
@@ -1173,17 +1189,17 @@ func (a *guiApp) handleAction(action string, idx int) {
 		a.redraw()
 	case "preset":
 		if idx >= 0 && idx < len(defaultPresets) {
-			setWindowText(a.edit, defaultPresets[idx])
-			a.st.current().Draft = defaultPresets[idx]
+			setWindowText(a.edit, T(defaultPresets[idx]))
+			a.st.current().Draft = T(defaultPresets[idx])
 			procSetFocus.Call(a.edit)
 		}
-	case "send":
+	case T("Send"):
 		a.submitInput()
 	case "copy_msg":
 		cur := a.st.current()
 		if idx >= 0 && idx < len(cur.Log) {
 			copyToClipboard(a.hwnd, cur.Log[idx].Reply)
-			a.showToast("Kopyalandı")
+			a.showToast(T("Copied"))
 		}
 	case "edit_msg":
 		cur := a.st.current()
@@ -1202,20 +1218,52 @@ func (a *guiApp) handleAction(action string, idx int) {
 		a.openSettingsDialog()
 	case "search":
 		a.openSearchDialog()
-	case "agents":
+	case T("Agents"):
 		a.openAgentsDialog()
 	case "models":
 		a.openModelsDialog()
-	case "tools":
+	case T("Tools"):
 		a.openToolsDialog()
-	case "scheduler":
+	case T("Scheduler"):
 		a.openSchedulerDialog()
-	case "files", "workspace":
+	case T("Files"), "workspace":
 		a.openFilesDialog()
+	case "lang_menu":
+		a.showLanguageMenu()
 	case "session_info":
 		a.openSessionDialog()
 	case "mode":
-		showMsgBox(a.hwnd, "Full access enabled", "File writes and shell commands run without per-action confirmation. The Windows build runs elevated as Administrator. File contents and command outputs may be sent to OpenCode Go.", mbOK|mbIconInfo)
+		showMsgBox(a.hwnd, T("Full access enabled"), T("File writes and shell commands run without per-action confirmation. The Windows build runs elevated as Administrator. File contents and command outputs may be sent to OpenCode Go."), mbOK|mbIconInfo)
+	}
+}
+
+var langBtnRC winRect
+
+func (a *guiApp) showLanguageMenu() {
+	menu, _, _ := procCreatePopupMenu.Call()
+	if menu == 0 {
+		return
+	}
+	defer procDestroyMenu.Call(menu)
+	for i, l := range guiLangs {
+		label := l.Name
+		if l.Code == curLang {
+			label = "✓ " + label
+		}
+		procAppendMenuW.Call(menu, mfString, uintptr(6000+i), uintptr(unsafe.Pointer(u16(label))))
+	}
+	pt := winPoint{langBtnRC.Left, langBtnRC.Bottom}
+	procClientToScreen.Call(a.hwnd, uintptr(unsafe.Pointer(&pt)))
+	procSetForegroundWin.Call(a.hwnd)
+	cmd, _, _ := procTrackPopupMenu.Call(menu, tpmReturnCmd|tpmRightBtn, uintptr(pt.X), uintptr(pt.Y), 0, a.hwnd, 0)
+	if cmd >= 6000 && int(cmd) < 6000+len(guiLangs) {
+		code := guiLangs[int(cmd)-6000].Code
+		setLang(code)
+		a.st.Lang = code
+		a.clearBubbles()
+		a.layoutControls()
+		a.savePrefs()
+		a.redraw()
 	}
 }
 
@@ -1225,10 +1273,10 @@ func (a *guiApp) showSessionContextMenu(idx int, clientX, clientY int32) {
 		return
 	}
 	defer procDestroyMenu.Call(menu)
-	procAppendMenuW.Call(menu, mfString, ctxRenameSession, uintptr(unsafe.Pointer(u16("Rename"))))
-	procAppendMenuW.Call(menu, mfString, ctxClearSession, uintptr(unsafe.Pointer(u16("Clear session"))))
+	procAppendMenuW.Call(menu, mfString, ctxRenameSession, uintptr(unsafe.Pointer(u16(T("Rename")))))
+	procAppendMenuW.Call(menu, mfString, ctxClearSession, uintptr(unsafe.Pointer(u16(T("Clear session")))))
 	procAppendMenuW.Call(menu, mfSeparator, 0, 0)
-	procAppendMenuW.Call(menu, mfString, ctxDeleteSession, uintptr(unsafe.Pointer(u16("Delete session"))))
+	procAppendMenuW.Call(menu, mfString, ctxDeleteSession, uintptr(unsafe.Pointer(u16(T("Delete session")))))
 	pt := winPoint{clientX, clientY}
 	procClientToScreen.Call(a.hwnd, uintptr(unsafe.Pointer(&pt)))
 	procSetForegroundWin.Call(a.hwnd)
@@ -1236,7 +1284,7 @@ func (a *guiApp) showSessionContextMenu(idx int, clientX, clientY int32) {
 	switch cmd {
 	case ctxDeleteSession:
 		if a.st.Working {
-			a.showToast("Wait for the current task to finish")
+			a.showToast(T("Wait for the current task to finish"))
 			return
 		}
 		a.syncDraftFromEdit()
@@ -1244,16 +1292,16 @@ func (a *guiApp) showSessionContextMenu(idx int, clientX, clientY int32) {
 		a.scrollY = 999999
 		a.syncEditFromDraft()
 		a.saveSessions()
-		a.showToast("Session deleted")
+		a.showToast(T("Session deleted"))
 	case ctxClearSession:
 		if a.st.Working {
-			a.showToast("Wait for the current task to finish")
+			a.showToast(T("Wait for the current task to finish"))
 			return
 		}
 		a.st.clearSession(idx)
 		a.scrollY = 0
 		a.saveSessions()
-		a.showToast("Session cleared")
+		a.showToast(T("Session cleared"))
 	case ctxRenameSession:
 		a.st.selectTab(idx)
 		a.openSessionDialog()
@@ -1270,12 +1318,12 @@ func (a *guiApp) showChatContextMenu(clientX, clientY int32) {
 		return
 	}
 	defer procDestroyMenu.Call(menu)
-	procAppendMenuW.Call(menu, mfString, ctxCopyLast, uintptr(unsafe.Pointer(u16("Copy last reply"))))
+	procAppendMenuW.Call(menu, mfString, ctxCopyLast, uintptr(unsafe.Pointer(u16(T("Copy last reply")))))
 	procAppendMenuW.Call(menu, mfSeparator, 0, 0)
-	procAppendMenuW.Call(menu, mfString, ctxExportMD, uintptr(unsafe.Pointer(u16("Export Markdown..."))))
-	procAppendMenuW.Call(menu, mfString, ctxExportJSON, uintptr(unsafe.Pointer(u16("Export JSON..."))))
+	procAppendMenuW.Call(menu, mfString, ctxExportMD, uintptr(unsafe.Pointer(u16(T("Export Markdown...")))))
+	procAppendMenuW.Call(menu, mfString, ctxExportJSON, uintptr(unsafe.Pointer(u16(T("Export JSON...")))))
 	procAppendMenuW.Call(menu, mfSeparator, 0, 0)
-	procAppendMenuW.Call(menu, mfString, ctxClearSession, uintptr(unsafe.Pointer(u16("Clear session"))))
+	procAppendMenuW.Call(menu, mfString, ctxClearSession, uintptr(unsafe.Pointer(u16(T("Clear session")))))
 	pt := winPoint{clientX, clientY}
 	procClientToScreen.Call(a.hwnd, uintptr(unsafe.Pointer(&pt)))
 	procSetForegroundWin.Call(a.hwnd)
@@ -1283,20 +1331,20 @@ func (a *guiApp) showChatContextMenu(clientX, clientY int32) {
 	switch cmd {
 	case ctxCopyLast:
 		copyToClipboard(a.hwnd, cur.Log[len(cur.Log)-1].Reply)
-		a.showToast("Copied last reply")
+		a.showToast(T("Copied last reply"))
 	case ctxExportMD:
 		a.exportCurrentSession(true)
 	case ctxExportJSON:
 		a.exportCurrentSession(false)
 	case ctxClearSession:
 		if a.st.Working {
-			a.showToast("Wait for the current task to finish")
+			a.showToast(T("Wait for the current task to finish"))
 			return
 		}
 		a.st.clearSession(a.st.Active)
 		a.scrollY = 0
 		a.saveSessions()
-		a.showToast("Session cleared")
+		a.showToast(T("Session cleared"))
 	}
 }
 
@@ -1312,15 +1360,15 @@ func (a *guiApp) exportCurrentSession(md bool) {
 		var err error
 		data, err = a.st.exportJSON(a.st.Active)
 		if err != nil {
-			a.showToast("Export failed: " + err.Error())
+			a.showToast(T("Export failed: ") + err.Error())
 			return
 		}
 	}
 	if err := os.WriteFile(path, data, 0600); err != nil {
-		a.showToast("Write failed: " + err.Error())
+		a.showToast(T("Write failed: ") + err.Error())
 		return
 	}
-	a.showToast("Saved: " + filepath.Base(path))
+	a.showToast(T("Saved: ") + filepath.Base(path))
 }
 
 func (a *guiApp) submitInput() {
@@ -1344,7 +1392,7 @@ func (a *guiApp) submitInput() {
 				a.st.clearSession(a.st.Active)
 				a.scrollY = 0
 				a.saveSessions()
-				a.showToast("Session cleared")
+				a.showToast(T("Session cleared"))
 			}
 		case "/exit", "/quit":
 			a.handleAction("close_tab", a.st.Active)
@@ -1357,14 +1405,14 @@ func (a *guiApp) submitInput() {
 				a.st.current().Model = idx
 				a.cfg.Model = a.st.ModelIDs[idx]
 				a.savePrefs()
-				a.showToast("Model: " + a.st.Models[idx])
+				a.showToast(T("Model: ") + a.st.Models[idx])
 			} else {
 				a.openModelsDialog()
 			}
 		case "/auto":
 			a.handleAction("mode", 0)
 		default:
-			showMsgBox(a.hwnd, "Commands", "/model <name>   Switch model\n/clear          Clear session\n/save [.md]     Export session\n/auto           Access mode info\n/exit           Close tab\n\nShortcuts:\nCtrl+N New · Ctrl+W Close · Ctrl+K Search\nCtrl+, Settings · Ctrl+B Sidebar\nCtrl++ / Ctrl+- / Ctrl+0 UI scale\nF11 / Esc Focus Mode", mbOK|mbIconInfo)
+			showMsgBox(a.hwnd, T("Commands"), T("/model <name>   Switch model\n/clear          Clear session\n/save [.md]     Export session\n/auto           Access mode info\n/exit           Close tab\n\nShortcuts:\nCtrl+N New · Ctrl+W Close · Ctrl+K Search\nCtrl+, Settings · Ctrl+B Sidebar\nCtrl++ / Ctrl+- / Ctrl+0 UI scale\nF11 / Esc Focus Mode"), mbOK|mbIconInfo)
 		}
 		return
 	}
@@ -1374,7 +1422,7 @@ func (a *guiApp) submitInput() {
 		return
 	}
 	if a.st.Working {
-		a.showToast("A task is already running")
+		a.showToast(T("A task is already running"))
 		return
 	}
 
@@ -1385,7 +1433,7 @@ func (a *guiApp) submitInput() {
 	cur.Log = append(cur.Log, uiMsg{
 		User:  v,
 		Agent: defaultAgents[cur.Agent],
-		Reply: "Working…",
+		Reply: T("Working…"),
 	})
 	msgIdx := len(cur.Log) - 1
 	cur.Draft = ""
@@ -1401,7 +1449,7 @@ func (a *guiApp) submitInput() {
 	if cur.Model >= 0 && cur.Model < len(a.st.ModelIDs) {
 		cfg.Model = a.st.ModelIDs[cur.Model]
 	}
-	profile := defaultAgents[cur.Agent] + " " + a.st.Memory
+	profile := defaultAgents[cur.Agent] + " Reply in " + langAIName() + " unless the user writes in another language. " + a.st.Memory
 	hist := append([]message(nil), cur.History...)
 	if len(hist) == 0 {
 		hist = []message{{Role: "system", Content: instructions + " " + profile}}
@@ -1423,7 +1471,7 @@ func (a *guiApp) submitInput() {
 		disabled = disCopy
 		next, err := turnWithLimit(cfg, hist, maxSteps, func(step int, toolName string) {
 			a.mu.Lock()
-			a.progText = fmt.Sprintf("Working…  [%d/%d] %s", step, maxSteps, toolName)
+			a.progText = fmt.Sprintf(T("Working…  [%d/%d] %s"), step, maxSteps, toolName)
 			a.mu.Unlock()
 			procPostMessageW.Call(hwnd, wmAppProgress, 0, 0)
 		})
@@ -1476,7 +1524,7 @@ func (a *guiApp) handleTaskDone() {
 	for _, s := range a.st.Items {
 		if s.SID == res.sid && res.msgIdx < len(s.Log) {
 			if res.err != nil {
-				s.Log[res.msgIdx].Reply = "Error · " + res.err.Error() + " • Completed actions were not rolled back."
+				s.Log[res.msgIdx].Reply = T("Error · ") + res.err.Error() + T(" • Completed actions were not rolled back.")
 				s.Log[res.msgIdx].Err = true
 			} else {
 				s.History = res.history

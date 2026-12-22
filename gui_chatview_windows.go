@@ -305,7 +305,7 @@ func (a *guiApp) layoutBubbles(scrollBottom bool) {
 		bp.replyRC = winRect{baseX, y, baseX + rW, y + rTextH}
 		y += rTextH + s(6)
 
-		// Small "Copy reply" button below each Vaio response
+		// Small T("Copy reply") button below each Vaio response
 		copyW := s(96)
 		copyH := s(24)
 		bp.copyRC = winRect{baseX, y, baseX + copyW, y + copyH}
@@ -373,7 +373,7 @@ func (a *guiApp) paintChatView(hdc uintptr, cr winRect) {
 		if hy+s(22) >= 0 && hy <= cr.Bottom {
 			drawStr(hdc, a.fBold, colPurple, "Vaio", winRect{bp.replyRC.Left, hy, bp.replyRC.Right, hy + s(20)}, dtLeft|dtVCenter|dtSingleLine)
 			vw := measureStrWidth(hdc, a.fBold, "Vaio")
-			sub := fmt.Sprintf("  ·  %s  ·  OpenCode Go", m.Agent)
+			sub := fmt.Sprintf("  ·  %s  ·  OpenCode Go", T(m.Agent))
 			drawStr(hdc, a.fSmall, colDim, sub, winRect{bp.replyRC.Left + vw, hy, bp.replyRC.Right, hy + s(20)}, dtLeft|dtVCenter|dtSingleLine)
 		}
 
@@ -381,11 +381,11 @@ func (a *guiApp) paintChatView(hdc uintptr, cr winRect) {
 		if bp.callsY >= 0 && bp.callsTxt != "" {
 			cy := bp.callsY - a.scrollY
 			if cy+s(20) >= 0 && cy <= cr.Bottom {
-				drawStr(hdc, a.fMono, colPurpleHi, "Tools: "+bp.callsTxt, winRect{bp.replyRC.Left, cy, bp.replyRC.Right, cy + s(18)}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+				drawStr(hdc, a.fMono, colPurpleHi, T("Tools: ")+bp.callsTxt, winRect{bp.replyRC.Left, cy, bp.replyRC.Right, cy + s(18)}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 			}
 		}
 
-		// Small "Copy reply" button right below Vaio's response
+		// Small T("Copy reply") button right below Vaio's response
 		cpyRC := winRect{bp.copyRC.Left, bp.copyRC.Top - a.scrollY, bp.copyRC.Right, bp.copyRC.Bottom - a.scrollY}
 		if cpyRC.Bottom >= 0 && cpyRC.Top <= cr.Bottom {
 			bg := rgb(22, 21, 34)
@@ -397,7 +397,7 @@ func (a *guiApp) paintChatView(hdc uintptr, cr winRect) {
 				fg = colText
 			}
 			drawRoundBox(hdc, cpyRC, s(6), bg, bord)
-			drawStr(hdc, a.fSmall, fg, "Copy reply", cpyRC, dtCenter|dtVCenter|dtSingleLine)
+			drawStr(hdc, a.fSmall, fg, T("Copy reply"), cpyRC, dtCenter|dtVCenter|dtSingleLine)
 		}
 	}
 
@@ -571,7 +571,7 @@ func chatViewWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 				return 0
 			}
 		}
-		// Check "Copy reply" buttons
+		// Check T("Copy reply") buttons
 		cur := a.st.current()
 		for i, bp := range a.bubbles {
 			if i >= len(cur.Log) {
@@ -580,7 +580,7 @@ func chatViewWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			cpyRC := winRect{bp.copyRC.Left, bp.copyRC.Top - a.scrollY, bp.copyRC.Right, bp.copyRC.Bottom - a.scrollY}
 			if cpyRC.contains(x, y) {
 				copyToClipboard(a.hwnd, cur.Log[i].Reply)
-				a.showToast("Reply copied")
+				a.showToast(T("Reply copied"))
 				return 0
 			}
 		}
