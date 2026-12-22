@@ -1,4 +1,4 @@
-# Vaio Agent • v1.0.0
+# Vaio Agent • v1.0.0 — by Tayfun Tuna
 
 A lightweight native **Win32 desktop AI agent** powered by the **OpenCode Go** API — built specifically for low-spec hardware like the **Sony Vaio P** (Intel Atom, ~2 GB RAM, Windows 7 SP1 32-bit).
 

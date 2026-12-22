@@ -569,7 +569,8 @@ func (a *guiApp) openSettingsDialog() {
 			// Bottom action bar (strictly below all cards!)
 			drawHLine(hdc, l.pad, cr.Right-l.pad, l.footerY, colLine)
 			m.drawButton(hdc, l.saveAllBtnRC, T("Save & Close"), "save_all", 0, true, s)
-			m.drawButton(hdc, l.closeBtnRC, T("Close"), T("Close"), 0, false, s)
+			m.drawButton(hdc, l.closeBtnRC, T("Close"), "close", 0, false, s)
+			drawStr(hdc, m.app.fSmall, colDim, "Vaio Agent • by Tayfun Tuna", winRect{l.c1.Left, l.closeBtnRC.Top, l.saveAllBtnRC.Left - 12, l.closeBtnRC.Bottom}, dtLeft|dtVCenter|dtSingleLine)
 		}
 
 		saveKeyInput := func(requireNonEmpty bool) bool {

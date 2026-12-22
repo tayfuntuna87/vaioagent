@@ -641,7 +641,8 @@ func (a *guiApp) paintSidebar(hdc uintptr, rc winRect, s func(int) int32) {
 
 	// Header: V logo + Vaio Agent + collapse button
 	drawVLogo(hdc, pad+s(2), y+s(4), s(26), s(20), colPurple)
-	drawStr(hdc, a.fLogo, colText, "Vaio Agent", winRect{pad + s(36), y, rc.Right - s(42), y + s(30)}, dtLeft|dtVCenter|dtSingleLine)
+	drawStr(hdc, a.fLogo, colText, "Vaio Agent", winRect{pad + s(36), y, rc.Right - s(42), y + s(24)}, dtLeft|dtVCenter|dtSingleLine)
+	drawStr(hdc, a.fSmall, colDim, "by Tayfun Tuna", winRect{pad + s(36), y + s(21), rc.Right - s(42), y + s(35)}, dtLeft|dtVCenter|dtSingleLine)
 	colBtn := winRect{rc.Right - s(38), y, rc.Right - s(8), y + s(30)}
 	if a.isHover(len(a.hits)) {
 		drawRoundBox(hdc, colBtn, s(6), colHover, 0xFFFFFFFF)

@@ -1,4 +1,4 @@
-# Vaio Agent — Debian 12 / antiX (`i386`) Kurulum Notları
+# Vaio Agent — Debian 12 / antiX (`i386`) Kurulum Notları — by Tayfun Tuna
 
 Sony Vaio P (Intel Atom Z5xx, 32-bit `i386`, Debian 12 Bookworm tabanlı antiX) için statik olarak derlenmiş (`CGO_ENABLED=0`, `GOARCH=386`, `GO386=sse2`) Linux sürümüdür. Ek kütüphane gerektirmez.
 

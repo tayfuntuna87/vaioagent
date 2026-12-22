@@ -259,7 +259,7 @@ func save(path string, h []message) error {
 func main() {
 	console()
 	input.Buffer(make([]byte, 4096), 1<<20)
-	fmt.Println("VAIO  /  Agent  v" + appVersion + "    •    OpenCode Go")
+	fmt.Println("VAIO  /  Agent  v" + appVersion + "  by Tayfun Tuna    •    OpenCode Go")
 	if len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "-v") {
 		fmt.Println("Vaio Agent v" + appVersion)
 		return
