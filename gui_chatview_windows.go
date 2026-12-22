@@ -297,19 +297,19 @@ func (a *guiApp) layoutBubbles(scrollBottom bool) {
 		}
 
 		rW := maxW - s(16)
-		rTextH := a.measureBubbleTextH(hdc, bp.replyTxt, rW)
-		// Slight extra vertical headroom for RichEdit headings/code blocks so bottom line never clips.
+		rTextH := a.measureBubbleTextH(hdc, bp.replyTxt, rW) + s(10)
+		// Extra vertical headroom for RichEdit headings/code blocks so bottom line never clips.
 		if richEditClass != "EDIT" && (strings.Contains(bp.replyRaw, "# ") || strings.Contains(bp.replyRaw, "```")) {
-			rTextH += s(14)
+			rTextH += s(16)
 		}
 		bp.replyRC = winRect{baseX, y, baseX + rW, y + rTextH}
-		y += rTextH + s(6)
+		y += rTextH + s(12)
 
 		// Small T("Copy reply") button below each Vaio response
 		copyW := s(96)
 		copyH := s(24)
 		bp.copyRC = winRect{baseX, y, baseX + copyW, y + copyH}
-		y += copyH + s(12)
+		y += copyH + s(14)
 	}
 	y += s(12)
 	a.contentH = y
