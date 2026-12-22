@@ -416,6 +416,39 @@ const langOptions=()=>LANGS.map(l=>'<option value="'+l.code+'"'+(l.code===lang?'
 
 let ready=false,working=false,cwd='',currentPanel='',modelIDs=['kimi-k3','deepseek-v4.1-flash','glm-5.3','qwen3.8-max']
 const $=id=>document.getElementById(id),esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),q=$('q'),d=$('d'),key='vaio.ui.v1'
+function inlineMd(s){
+ return esc(s)
+  .replace(/`([^`\n]+)`/g,'<code>$1</code>')
+  .replace(/\*\*\*([^*\n]+)\*\*\*/g,'<strong><em>$1</em></strong>')
+  .replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>')
+  .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g,'$1<em>$2</em>')
+  .replace(/(^|[^_])_([^_\n]+)_(?!_)/g,'$1<em>$2</em>')
+}
+function renderMd(raw){
+ const parts=String(raw||'').split(/(```[\s\S]*?```)/g)
+ return parts.map((part,idx)=>{
+  if(idx%2===1){
+   const code=part.replace(/^```[^\n]*\n?/,'').replace(/```$/,'')
+   return '<pre><code>'+esc(code)+'</code></pre>'
+  }
+  const lines=part.split('\n'),out=[];let list=''
+  const closeList=()=>{if(list){out.push('</'+list+'>');list=''}}
+  for(const line of lines){
+   const tr=line.trim()
+   if(!tr){closeList();continue}
+   const hm=line.match(/^(#{1,3})\s+(.*)$/)
+   if(hm){closeList();const lv=hm[1].length;out.push('<h'+lv+'>'+inlineMd(hm[2])+'</h'+lv+'>');continue}
+   if(tr.startsWith('> ')){closeList();out.push('<blockquote>'+inlineMd(tr.slice(2))+'</blockquote>');continue}
+   const ul=line.match(/^\s*[-*]\s+(.*)$/)
+   if(ul){if(list!=='ul'){closeList();out.push('<ul>');list='ul'}out.push('<li>'+inlineMd(ul[1])+'</li>');continue}
+   const ol=line.match(/^\s*\d+\.\s+(.*)$/)
+   if(ol){if(list!=='ol'){closeList();out.push('<ol>');list='ol'}out.push('<li>'+inlineMd(ol[1])+'</li>');continue}
+   closeList();out.push('<p>'+inlineMd(line)+'</p>')
+  }
+  closeList()
+  return out.join('')
+ }).join('')
+}
 const models=['Kimi K3','DeepSeek V4.1 Flash','GLM 5.3','Qwen 3.8 Max'],tools=['list_dir','read_file','write_file','run_shell']
 const empty=()=>({sid:crypto.getRandomValues(new Uint32Array(4)).join('-'),name:t('newSession'),log:[],steps:0,draft:'',files:[],agent:0,model:0,folder:'vaio-project'})
 let state={items:[empty()],tabs:[0],id:0,jobs:[],disabled:[],auto:true,memory:'',files:{'README.md':'Vaio Agent • Go 1.20\ngo test ./...','main.go':'package main\nfunc main() {}','tools.go':'package main\n// File and shell tools'}}
@@ -487,7 +520,7 @@ function draw(){
  $('model').textContent=models[s.model];$('folder').textContent=(live?cwd:s.folder);$('mode').textContent=t('fullAccess');$('count').textContent=s.steps+' / 15 '+t('steps')
  $('home').hidden=!!s.log.length;$('chat').hidden=!s.log.length;q.value=s.draft
  $('attach').innerHTML=s.files.map((f,i)=>'<button onclick="s.files.splice('+i+',1);draw()">'+esc(f.slice(0,26))+' @X</button>').join('')+(s.agent?'<button onclick="panel(\'agents\')">'+esc(agentNames[s.agent])+' @ChevronDown</button>':'')
- $('chat').innerHTML=s.log.map((m,i)=>'<div class="msg me">'+esc(m.user)+'</div><strong class=purple>Vaio</strong> <small>· '+esc(m.agent||agentNames[s.agent])+(live?' · OpenCode Go':' · Demo')+'</small><div class=msg>'+esc(m.reply)+(m.code?'<pre>'+esc(m.code)+'</pre>':'')+(m.pending?'<div class=row><button class=primary onclick="resolveTask(true)">'+esc(t('approve'))+'</button><button class=border onclick="resolveTask(false)">'+esc(t('reject'))+'</button></div>':'<div><button title="'+esc(t('copy'))+'" onclick="copyMsg('+i+')">@Copy</button><button title="'+esc(t('editAgain'))+'" onclick="fill(s.log['+i+'].user)">@Pencil</button></div>')+'</div>').join('')
+ $('chat').innerHTML=s.log.map((m,i)=>'<div class="msg me">'+esc(m.user)+'</div><strong class=purple>Vaio</strong> <small>· '+esc(m.agent||agentNames[s.agent])+(live?' · OpenCode Go':' · Demo')+'</small><div class="msg bot">'+renderMd(m.reply)+(m.code?'<pre><code>'+esc(m.code)+'</code></pre>':'')+(m.pending?'<div class=row><button class=primary onclick="resolveTask(true)">'+esc(t('approve'))+'</button><button class=border onclick="resolveTask(false)">'+esc(t('reject'))+'</button></div>':'<div class=msg-actions><button title="'+esc(t('copy'))+'" onclick="copyMsg('+i+')">@Copy</button><button title="'+esc(t('editAgain'))+'" onclick="fill(s.log['+i+'].user)">@Pencil</button></div>')+'</div>').join('')
  $('stage').scrollTop=$('stage').scrollHeight
 }
 async function copyMsg(i){try{await navigator.clipboard.writeText(s.log[i].code||s.log[i].reply);toast(t('copied'))}catch{toast(t('clipboardDenied'))}}
