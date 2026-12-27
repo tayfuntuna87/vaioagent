@@ -17,7 +17,7 @@ import java.util.Set;
 import java.util.UUID;
 
 public final class VaioState {
-    public static final String APP_VERSION = "1.1.0";
+    public static final String APP_VERSION = "1.1.1";
     public static final String API_BASE = "https://opencode.ai/zen/go/v1";
     public static final int DEFAULT_MAX_STEPS = 100;
 

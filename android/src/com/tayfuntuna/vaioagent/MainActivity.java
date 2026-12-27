@@ -115,6 +115,30 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN && stageScroll != null) {
+            int kc = event.getKeyCode();
+            if (kc == KeyEvent.KEYCODE_PAGE_UP) {
+                stageScroll.smoothScrollBy(0, -Math.max(dp(160), Math.round(stageScroll.getHeight() * 0.85f)));
+                return true;
+            }
+            if (kc == KeyEvent.KEYCODE_PAGE_DOWN) {
+                stageScroll.smoothScrollBy(0, Math.max(dp(160), Math.round(stageScroll.getHeight() * 0.85f)));
+                return true;
+            }
+            if (event.isCtrlPressed() && kc == KeyEvent.KEYCODE_MOVE_HOME) {
+                stageScroll.fullScroll(View.FOCUS_UP);
+                return true;
+            }
+            if (event.isCtrlPressed() && kc == KeyEvent.KEYCODE_MOVE_END) {
+                stageScroll.fullScroll(View.FOCUS_DOWN);
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
     public void onBackPressed() {
         if (drawerOpen && !isTablet) {
             drawerOpen = false;
@@ -216,6 +240,9 @@ public final class MainActivity extends Activity {
         // Stage (Hero or Chat)
         stageScroll = new ScrollView(this);
         stageScroll.setFillViewport(true);
+        stageScroll.setVerticalScrollBarEnabled(true);
+        stageScroll.setScrollbarFadingEnabled(false);
+        stageScroll.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);
         stageContent = new LinearLayout(this);
         stageContent.setOrientation(LinearLayout.VERTICAL);
         stageScroll.addView(stageContent, new FrameLayout.LayoutParams(
