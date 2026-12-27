@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="VaioTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#C8A4FF</item>
+        <item name="android:colorPrimaryDark">#08070D</item>
+        <item name="android:colorAccent">#C8A4FF</item>
+        <item name="android:windowBackground">#08070D</item>
+        <item name="android:statusBarColor">#08070D</item>
+        <item name="android:navigationBarColor">#08070D</item>
+        <item name="android:textColorPrimary">#F6F5FC</item>
+        <item name="android:textColorSecondary">#A9A7BA</item>
+    </style>
+
+    <style name="VaioDialogTheme" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#C8A4FF</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:textColorPrimary">#F6F5FC</item>
+        <item name="android:textColorSecondary">#A9A7BA</item>
+    </style>
+</resources>

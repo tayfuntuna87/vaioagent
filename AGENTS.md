@@ -11,6 +11,8 @@ This repository ships **three GUI/UI targets** plus CLI from the **same codebase
    - Available inside the **same build** via `./vaio_agent --web` (and automatic fallback if X11 `DISPLAY` is unavailable).
 3. **Windows Native Application (Win32)** — `gui_windows.go`, `gui_dialogs_windows.go`, `gui_chatview_windows.go`, `gui_richedit_windows.go`, `gui_win32_api.go`
    - Default mode on Windows (`vaio_agent.exe`).
+4. **Android Native Application (`android` branch)** — `android/` (`MainActivity.java`, `UiKit.java`, `VaioState.java`, `AgentEngine.java`, `MarkdownFormatter.java`, `I18n.java`, `UpdateChecker.java`)
+   - Pure native Android (API 29–34 / Android 10+), responsive for tablet, phone, portrait/landscape, and 480×640 tiny screens. Built via `.\android\build-android.ps1`.
 
 ### Rule for ALL Future Requests
 - **Every new feature, UI element, dialog, shortcut, setting, translation, or bug fix MUST be applied to BOTH Linux versions (Linux Native Application AND Linux Web UI), as well as the Windows Native Application**, unless the user explicitly restricts it to a single target.
