@@ -37,6 +37,7 @@ type updateInfo struct {
 type updateDownloadResult struct {
 	Downloaded bool   `json:"downloaded"`
 	Installed  bool   `json:"installed"`
+	Restarting bool   `json:"restarting,omitempty"`
 	Path       string `json:"path,omitempty"`
 	URL        string `json:"url"`
 	Message    string `json:"message"`
@@ -289,7 +290,7 @@ func downloadOrInstallUpdate(info updateInfo) updateDownloadResult {
 		return updateDownloadResult{URL: fallbackURL, Message: T("Download failed. Opened release page in browser.")}
 	}
 
-	// On Linux, attempt direct atomic self-update if we downloaded a .tar.gz or ELF binary.
+	// On Linux, extract the new ELF binary and spawn a detached self-updater that closes & relaunches Vaio Agent.
 	if runtime.GOOS == "linux" {
 		var bin []byte
 		if strings.HasSuffix(strings.ToLower(info.AssetName), ".tar.gz") || strings.HasSuffix(strings.ToLower(info.AssetName), ".tgz") {
@@ -300,14 +301,29 @@ func downloadOrInstallUpdate(info updateInfo) updateDownloadResult {
 			bin = data
 		}
 		if len(bin) > 0 {
-			if exe, ok := tryReplaceLinuxExecutable(bin); ok {
+			if exe, ok := startSelfUpdateAndRestart(bin); ok {
 				return updateDownloadResult{
 					Downloaded: true,
 					Installed:  true,
+					Restarting: true,
 					Path:       exe,
 					URL:        fallbackURL,
-					Message:    T("Update installed! Restart Vaio Agent to use the new version."),
+					Message:    T("Updating and restarting Vaio Agent…"),
 				}
+			}
+		}
+	}
+
+	// On Windows, if we downloaded the .exe directly, spawn a detached batch updater to swap & relaunch.
+	if runtime.GOOS == "windows" && strings.HasSuffix(strings.ToLower(info.AssetName), ".exe") && len(data) > 2 && data[0] == 'M' && data[1] == 'Z' {
+		if exe, ok := startSelfUpdateAndRestart(data); ok {
+			return updateDownloadResult{
+				Downloaded: true,
+				Installed:  true,
+				Restarting: true,
+				Path:       exe,
+				URL:        fallbackURL,
+				Message:    T("Updating and restarting Vaio Agent…"),
 			}
 		}
 	}

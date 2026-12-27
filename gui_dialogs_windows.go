@@ -1127,6 +1127,12 @@ func (a *guiApp) openUpdatesDialog() {
 						statusMsg = res.Message
 						a.showToast(res.Message)
 						m.redraw()
+						if res.Restarting {
+							a.savePrefs()
+							a.saveSessions()
+							procPostMessageW.Call(m.hwnd, wmClose, 0, 0)
+							procPostMessageW.Call(a.hwnd, wmClose, 0, 0)
+						}
 					}()
 				}
 			}
