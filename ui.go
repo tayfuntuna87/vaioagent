@@ -199,6 +199,22 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 			delete(histories, x.Session)
 			persistDisk()
 			answer(true)
+		case "check_update":
+			info, err := checkForUpdates()
+			if err != nil {
+				http.Error(w, "Update check failed: "+err.Error(), 502)
+				return
+			}
+			answer(info)
+		case "download_update":
+			info, err := checkForUpdates()
+			if err != nil {
+				openPage(updateReleaseURL)
+				answer(updateDownloadResult{URL: updateReleaseURL, Message: "Opened download page in browser."})
+				return
+			}
+			res := downloadOrInstallUpdate(info)
+			answer(res)
 		case "chat":
 			if c.Key == "" || x.Session == "" || len(x.Session) > 80 || strings.TrimSpace(x.Text) == "" {
 				http.Error(w, "Key or message missing.", 400)

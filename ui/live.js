@@ -51,7 +51,12 @@ const I18N={
   rejectedReply:'Action rejected. Sample workspace unchanged.',toolDisabled:'Tool disabled. Enable it under Tools.',
   demoFileCreated:'Sample sum.go created. Download it under Files.',
   demoTestFail:'Sample test result · FAIL\nTestTimeout did not finish within 60s.',
-  presets:['Inspect the project structure and summarize key files.','Run tests and find the root cause of the error.','Write a Go function that adds two numbers.']
+  presets:['Inspect the project structure and summarize key files.','Run tests and find the root cause of the error.','Write a Go function that adds two numbers.'],
+  checkUpdates:'Check for Updates',updates:'Updates',checkingUpdates:'Checking for updates…',
+  upToDate:'You are up to date!',updateAvailable:'New version available!',
+  currentVersion:'Current version',latestVersion:'Latest version',
+  downloadInstall:'Download & Install',openDownloadPage:'Open Download Page',
+  downloadingUpdate:'Downloading update…',updateDemo:'Run via vaio_agent to check for updates.'
  },
  zh:{
   closePanel:'关闭侧边栏',newSession:'新建会话',search:'搜索',agents:'智能体',tools:'工具',scheduler:'计划任务',files:'文件',
@@ -404,7 +409,12 @@ const I18N={
   rejectedReply:'İşlem reddedildi. Örnek çalışma alanı değişmedi.',toolDisabled:'Araç kapalı. Araçlar bölümünden etkinleştirebilirsin.',
   demoFileCreated:'Örnek sum.go dosyası oluşturuldu. Dosyalar bölümünden indirebilirsin.',
   demoTestFail:'Örnek test sonucu · FAIL\nTestTimeout 60 saniye içinde tamamlanamadı.',
-  presets:['Proje yapısını incele ve önemli dosyaları özetle.','Testleri çalıştır ve hatanın kaynağını bul.','Go ile iki sayıyı toplayan bir fonksiyon yaz.']
+  presets:['Proje yapısını incele ve önemli dosyaları özetle.','Testleri çalıştır ve hatanın kaynağını bul.','Go ile iki sayıyı toplayan bir fonksiyon yaz.'],
+  checkUpdates:'Güncellemeleri kontrol et',updates:'Güncellemeler',checkingUpdates:'Güncellemeler kontrol ediliyor…',
+  upToDate:'Güncelsiniz!',updateAvailable:'Yeni sürüm mevcut!',
+  currentVersion:'Mevcut sürüm',latestVersion:'En son sürüm',
+  downloadInstall:'İndir ve Kur',openDownloadPage:'İndirme Sayfasını Aç',
+  downloadingUpdate:'Güncelleme indiriliyor…',updateDemo:'Güncellemeleri kontrol etmek için vaio_agent ile çalıştır.'
  }
 }
 const langKey='vaio.lang'
@@ -613,7 +623,7 @@ function changeMaxSteps(delta){
 }
 function panel(id){
  currentPanel=id
- const titles={search:t('search'),agents:t('agents'),tools:t('tools'),scheduler:t('scheduler'),files:t('files'),settings:t('settings'),session:t('sessionDetails'),clear:t('clearHistory'),workspace:t('workspace'),approval:t('approvalTitle'),commands:t('commands'),model:t('model')}
+ const titles={search:t('search'),agents:t('agents'),tools:t('tools'),scheduler:t('scheduler'),files:t('files'),settings:t('settings'),updates:t('updates'),session:t('sessionDetails'),clear:t('clearHistory'),workspace:t('workspace'),approval:t('approvalTitle'),commands:t('commands'),model:t('model')}
  $('title').textContent=titles[id]||id
  let x=''
  switch(id){
@@ -623,7 +633,8 @@ function panel(id){
  case 'tools':x=tools.map((n,i)=>item(n,(state.disabled.includes(i)?t('off'):t('on'))+' · '+t('toolDescs')[i],'state.disabled=state.disabled.includes('+i+')?state.disabled.filter(n=>n!=='+i+'):state.disabled.concat('+i+');persist();panel("tools")')).join('');break
  case 'scheduler':x='<small>'+esc(t('schedulerNote'))+'</small><input id=job placeholder="'+esc(t('jobPlaceholder'))+'"><input type=time id=hour value="09:00"><button class=primary onclick="addJob()">'+esc(t('addPlan'))+'</button>'+state.jobs.map((j,i)=>'<div class=row>'+item(j.v,t('daily')+' · '+j.time+' · '+t('openDraft'),'fill(state.jobs['+i+'].v)')+'<button title="'+esc(t('delete'))+'" onclick="state.jobs.splice('+i+',1);persist();panel(\'scheduler\')">@Trash2</button></div>').join('');break
  case 'files':if(live){x='<small>'+esc(t('workspaceHint'))+'</small><div class=row><input id=cwdInput style="margin:0" value="'+esc(cwd)+'"><button class=primary onclick="changeCwd()">Change</button></div>'+item(t('listFolder'),cwd,'fill('+JSON.stringify(t('listFolderPrompt'))+')');break}x='<small>'+esc(t('demoWorkspace'))+'</small>'+Object.keys(state.files).map(n=>item(n,t('previewDownload'),'panel("'+n+'")')).join('')+item(t('attachFile'),t('attachNameOnly'),'d.close();$("upload").click()');break
- case 'settings':x=providerBox()+'<div class=row style="margin:10px 0"><span class=grow>UI Scale: <b>'+(state.zoom||100)+'%</b></span><button class=border onclick="adjustZoom(-10)">A−</button><button class=border onclick="adjustZoom(0,true)">100%</button><button class=border onclick="adjustZoom(10)">A+</button></div><div class=row style="margin:10px 0"><span class=grow>Max steps: <b>'+(state.maxSteps||100)+'</b></span><button class=border onclick="changeMaxSteps(-5)">−5</button><button class=border onclick="changeMaxSteps(5)">+5</button></div><label for=langPanel>'+esc(t('language'))+'</label><select id=langPanel onchange="setLang(this.value)">'+langOptions()+'</select>'+item(t('model'),models[s.model]||models[0],'panel("model")')+item(t('permissions'),t('fullAccess'),'panel("approval")')+item(t('commands'),t('sessionDetails'),'panel("commands")')+'<p>'+esc(t('memory'))+'</p><input id=note placeholder="'+esc(t('memoryPlaceholder'))+'" value="'+esc(state.memory)+'"><div class=row><button class=primary onclick="state.memory=$(\'note\').value;saveLivePrefs();done()">'+esc(t('save'))+'</button><span class=grow></span><small>Vaio Agent • by Tayfun Tuna</small></div>';break
+ case 'settings':x=providerBox()+'<div class=row style="margin:10px 0"><span class=grow>UI Scale: <b>'+(state.zoom||100)+'%</b></span><button class=border onclick="adjustZoom(-10)">A−</button><button class=border onclick="adjustZoom(0,true)">100%</button><button class=border onclick="adjustZoom(10)">A+</button></div><div class=row style="margin:10px 0"><span class=grow>Max steps: <b>'+(state.maxSteps||100)+'</b></span><button class=border onclick="changeMaxSteps(-5)">−5</button><button class=border onclick="changeMaxSteps(5)">+5</button></div><label for=langPanel>'+esc(t('language'))+'</label><select id=langPanel onchange="setLang(this.value)">'+langOptions()+'</select>'+item(t('checkUpdates'),'GitHub Releases','panel("updates")')+item(t('model'),models[s.model]||models[0],'panel("model")')+item(t('permissions'),t('fullAccess'),'panel("approval")')+item(t('commands'),t('sessionDetails'),'panel("commands")')+'<p>'+esc(t('memory'))+'</p><input id=note placeholder="'+esc(t('memoryPlaceholder'))+'" value="'+esc(state.memory)+'"><div class=row><button class=primary onclick="state.memory=$(\'note\').value;saveLivePrefs();done()">'+esc(t('save'))+'</button><span class=grow></span><small>Vaio Agent • by Tayfun Tuna</small></div>';break
+ case 'updates':x='<div id=updBox><p>'+esc(live?t('checkingUpdates'):t('updateDemo'))+'</p><div class=row><a class=border style="text-decoration:none;padding:7px 12px;border-radius:8px;color:inherit" target=_blank rel=noopener href="https://github.com/tayfuntuna87/vaioagent/releases">'+esc(t('openDownloadPage'))+'</a></div></div>';if(live)setTimeout(runUpdateCheck,10);break
  case 'session':x='<input id=rename value="'+esc(s.name)+'"><button class=primary onclick="s.name=$(\'rename\').value.trim()||s.name;done()">'+esc(t('renameSave'))+'</button>'+item(t('exportMd'),s.log.length+' '+t('msgPairs'),'save(true)')+item(t('exportJson'),t('sessionHistory'),'save(false)')+item(t('clearHistory'),t('thisSessionOnly'),'panel("clear")');break
  case 'clear':x=item(t('clearThisSession'),t('historyWillClear'),'s.sid=crypto.getRandomValues(new Uint32Array(4)).join("-");s.log=[];s.steps=0;s.name=t("newSession");done()');break
  case 'workspace':if(live){x='<div class=row><input id=cwdInput style="margin:0" value="'+esc(cwd)+'"><button class=primary onclick="changeCwd()">Change</button></div><small>'+esc(t('workspaceHint'))+'</small>';break}x='<small>'+esc(t('demoProjectName'))+'</small><input id=project maxlength=24 value="'+esc(s.folder)+'"><button class=primary onclick="s.folder=$(\'project\').value.trim()||(live?cwd:s.folder);done()">'+esc(t('save'))+'</button>';break
@@ -648,6 +659,35 @@ async function api(data){
  return r.json()
 }
 function badge(){document.querySelector('.provider small').textContent=ready?t('ready'):t('keyRequired');document.querySelector('.dot').style.background=ready?'#76efad':'#edbd72'}
+async function runUpdateCheck(){
+ const box=$('updBox');if(!box)return
+ try{
+  const u=await api({action:'check_update'})
+  const relUrl=u.release_url||'https://github.com/tayfuntuna87/vaioagent/releases'
+  let html='<p>'+esc(t('currentVersion'))+': <b>v'+esc(u.current_version)+'</b><br>'+esc(t('latestVersion'))+': <b>v'+esc(u.latest_version)+'</b></p>'
+  html+='<p style="color:'+(u.update_available?'#76efad':'#a9a7ba')+'"><b>'+esc(u.update_available?t('updateAvailable'):t('upToDate'))+'</b></p>'
+  if(u.release_notes)html+='<pre style="max-height:170px;overflow:auto">'+esc(u.release_notes)+'</pre>'
+  html+='<div class=row style="margin-top:12px">'
+  if(u.update_available)html+='<button class=primary id=btnDlUpd onclick="runUpdateDownload()">'+esc(t('downloadInstall'))+'</button>'
+  html+='<a class=border style="text-decoration:none;padding:7px 12px;border-radius:8px;color:inherit" target=_blank rel=noopener href="'+esc(relUrl)+'">'+esc(t('openDownloadPage'))+'</a></div><small id=updMsg></small>'
+  box.innerHTML=html
+ }catch(e){
+  box.innerHTML='<p style="color:#ff8090">'+esc(e.message)+'</p><div class=row><a class=border style="text-decoration:none;padding:7px 12px;border-radius:8px;color:inherit" target=_blank rel=noopener href="https://github.com/tayfuntuna87/vaioagent/releases">'+esc(t('openDownloadPage'))+'</a></div>'
+ }
+}
+async function runUpdateDownload(){
+ const btn=$('btnDlUpd'),msg=$('updMsg')
+ if(btn)btn.disabled=true
+ if(msg)msg.textContent=t('downloadingUpdate')
+ try{
+  const r=await api({action:'download_update'})
+  if(msg)msg.textContent=r.message||''
+  toast(r.message||'OK')
+ }catch(e){
+  if(msg)msg.textContent=e.message
+  toast(e.message)
+ }finally{if(btn)btn.disabled=false}
+}
 async function changeKey(remove){
  let field=$('apiKey'),value=field.value.trim()
  if(!remove&&!value){$('keyInfo').textContent=t('enterKeyFirst');return}

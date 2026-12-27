@@ -570,7 +570,9 @@ func (a *guiApp) openSettingsDialog() {
 			drawHLine(hdc, l.pad, cr.Right-l.pad, l.footerY, colLine)
 			m.drawButton(hdc, l.saveAllBtnRC, T("Save & Close"), "save_all", 0, true, s)
 			m.drawButton(hdc, l.closeBtnRC, T("Close"), "close", 0, false, s)
-			drawStr(hdc, m.app.fSmall, colDim, "Vaio Agent • by Tayfun Tuna", winRect{l.c1.Left, l.closeBtnRC.Top, l.saveAllBtnRC.Left - 12, l.closeBtnRC.Bottom}, dtLeft|dtVCenter|dtSingleLine)
+			updBtnRC := winRect{l.closeBtnRC.Right + 10, l.closeBtnRC.Top, l.closeBtnRC.Right + 196, l.closeBtnRC.Bottom}
+			m.drawButton(hdc, updBtnRC, "↻ "+T("Check for Updates"), "check_updates", 0, false, s)
+			drawStr(hdc, m.app.fSmall, colDim, "Vaio Agent • by Tayfun Tuna", winRect{updBtnRC.Right + 12, l.closeBtnRC.Top, l.saveAllBtnRC.Left - 12, l.closeBtnRC.Bottom}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 		}
 
 		saveKeyInput := func(requireNonEmpty bool) bool {
@@ -702,7 +704,10 @@ func (a *guiApp) openSettingsDialog() {
 				a.saveSessions()
 				a.showToast(T("Settings saved"))
 				m.close()
-			case T("Close"):
+			case "check_updates":
+				m.close()
+				a.openUpdatesDialog()
+			case T("Close"), "close":
 				m.close()
 			}
 		}
@@ -1018,8 +1023,112 @@ func (a *guiApp) openSessionDialog() {
 				a.saveSessions()
 				a.showToast(T("Session cleared"))
 				m.close()
-			case T("Close"):
+			case "check_updates":
 				m.close()
+				a.openUpdatesDialog()
+			case T("Close"), "close":
+				m.close()
+			}
+		}
+	})
+}
+
+// ---------- Check for Updates Modal ----------
+
+func (a *guiApp) openUpdatesDialog() {
+	checking := true
+	downloading := false
+	var updInfo *updateInfo
+	updErr := ""
+	statusMsg := ""
+
+	a.runModal(T("Updates")+" • Vaio Agent v"+appVersion, 540, 360, func(m *modalState) {
+		go func() {
+			info, err := checkForUpdates()
+			checking = false
+			if err != nil {
+				updErr = err.Error()
+			} else {
+				cp := info
+				updInfo = &cp
+			}
+			m.redraw()
+		}()
+
+		m.paintFn = func(m *modalState, hdc uintptr, cr winRect, s func(int) int32) {
+			pad := s(18)
+			y := pad
+			drawStr(hdc, m.app.fSmall, colDim, T("Current version: ")+"v"+normalizeVersion(appVersion), winRect{pad, y, cr.Right - pad, y + s(22)}, dtLeft|dtVCenter|dtSingleLine)
+			y += s(26)
+
+			if checking {
+				drawStr(hdc, m.app.fBold, colPurple, T("Checking for updates…"), winRect{pad, y, cr.Right - pad, y + s(26)}, dtLeft|dtVCenter|dtSingleLine)
+			} else if updErr != "" {
+				drawStr(hdc, m.app.fBody, colRed, T("Update check failed: ")+updErr, winRect{pad, y, cr.Right - pad, cr.Bottom - s(76)}, dtLeft|dtWordBreak)
+			} else if updInfo != nil {
+				drawStr(hdc, m.app.fSmall, colDim, T("Latest version: ")+"v"+updInfo.LatestVersion, winRect{pad, y, cr.Right - pad, y + s(22)}, dtLeft|dtVCenter|dtSingleLine)
+				y += s(28)
+				if updInfo.UpdateAvail {
+					drawStr(hdc, m.app.fBold, colGreen, T("New version available!"), winRect{pad, y, cr.Right - pad, y + s(24)}, dtLeft|dtVCenter|dtSingleLine)
+				} else {
+					drawStr(hdc, m.app.fBold, colGreen, T("You are up to date!"), winRect{pad, y, cr.Right - pad, y + s(24)}, dtLeft|dtVCenter|dtSingleLine)
+				}
+				y += s(30)
+				if updInfo.ReleaseNotes != "" {
+					nrc := winRect{pad, y, cr.Right - pad, cr.Bottom - s(88)}
+					drawRoundBox(hdc, nrc, s(8), colBg, colLine)
+					drawStr(hdc, m.app.fSmall, colText, updInfo.ReleaseNotes, winRect{nrc.Left + s(10), nrc.Top + s(8), nrc.Right - s(10), nrc.Bottom - s(8)}, dtLeft|dtWordBreak)
+				}
+			}
+
+			if downloading {
+				drawStr(hdc, m.app.fSmall, colPurple, T("Downloading update…"), winRect{pad, cr.Bottom - s(80), cr.Right - pad, cr.Bottom - s(56)}, dtLeft|dtVCenter|dtSingleLine)
+			} else if statusMsg != "" {
+				drawStr(hdc, m.app.fSmall, colGreen, statusMsg, winRect{pad, cr.Bottom - s(80), cr.Right - pad, cr.Bottom - s(56)}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+			}
+
+			btnH := s(34)
+			by := cr.Bottom - pad - btnH
+			m.drawButton(hdc, winRect{pad, by, pad + s(94), by + btnH}, T("Close"), "close", 0, false, s)
+
+			openW := s(164)
+			openRC := winRect{cr.Right - pad - openW, by, cr.Right - pad, by + btnH}
+			if updInfo != nil && updInfo.UpdateAvail && !downloading {
+				dlW := s(156)
+				dlRC := winRect{cr.Right - pad - dlW, by, cr.Right - pad, by + btnH}
+				m.drawButton(hdc, dlRC, T("Download & Install"), "dl_update", 0, true, s)
+				openRC = winRect{dlRC.Left - s(10) - openW, by, dlRC.Left - s(10), by + btnH}
+				m.drawButton(hdc, openRC, T("Open Download Page"), "open_release", 0, false, s)
+			} else {
+				m.drawButton(hdc, openRC, T("Open Download Page"), "open_release", 0, false, s)
+			}
+		}
+
+		m.clickFn = func(m *modalState, action string, idx int) {
+			switch action {
+			case "close":
+				m.close()
+			case "open_release":
+				u := updateReleaseURL
+				if updInfo != nil && updInfo.ReleaseURL != "" {
+					u = updInfo.ReleaseURL
+				}
+				openPage(u)
+				a.showToast(T("Opened download page in browser."))
+			case "dl_update":
+				if updInfo != nil && !downloading {
+					downloading = true
+					statusMsg = ""
+					m.redraw()
+					cp := *updInfo
+					go func() {
+						res := downloadOrInstallUpdate(cp)
+						downloading = false
+						statusMsg = res.Message
+						a.showToast(res.Message)
+						m.redraw()
+					}()
+				}
 			}
 		}
 	})

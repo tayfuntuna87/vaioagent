@@ -690,7 +690,7 @@ func (a *guiApp) paintSidebar(hdc uintptr, rc winRect, s func(int) int32) {
 	drawStr(hdc, a.fSmall, colDim, T("Recent sessions"), winRect{pad + s(6), y, rc.Right - pad, y + s(20)}, dtLeft|dtVCenter|dtSingleLine)
 	y += s(24)
 
-	bottomReserve := s(54)
+	bottomReserve := s(90)
 	maxListY := rc.Bottom - bottomReserve
 	indices := a.st.filterSessions("")
 	if len(indices) == 0 {
@@ -713,10 +713,17 @@ func (a *guiApp) paintSidebar(hdc uintptr, rc winRect, s func(int) int32) {
 		}
 	}
 
-	// Bottom Settings button
+	// Bottom Check for Updates + Settings buttons
 	setLineY := rc.Bottom - bottomReserve + s(4)
 	drawHLine(hdc, pad, rc.Right-pad, setLineY, colLine)
-	setBtn := winRect{pad, setLineY + s(8), rc.Right - pad, rc.Bottom - s(10)}
+	updBtn := winRect{pad, setLineY + s(8), rc.Right - pad, setLineY + s(40)}
+	if a.isHover(len(a.hits)) {
+		drawRoundBox(hdc, updBtn, s(7), colHover, 0xFFFFFFFF)
+	}
+	drawStr(hdc, a.fSmall, colPurple, "↻  "+T("Check for Updates"), winRect{updBtn.Left + s(10), updBtn.Top, updBtn.Right - s(8), updBtn.Bottom}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+	a.addHit(updBtn, "check_updates", 0, idcHand)
+
+	setBtn := winRect{pad, updBtn.Bottom + s(4), rc.Right - pad, rc.Bottom - s(8)}
 	if a.isHover(len(a.hits)) {
 		drawRoundBox(hdc, setBtn, s(7), colHover, 0xFFFFFFFF)
 	}
@@ -1217,6 +1224,8 @@ func (a *guiApp) handleAction(action string, idx int) {
 		a.adjustZoom(0, true)
 	case "settings":
 		a.openSettingsDialog()
+	case "check_updates":
+		a.openUpdatesDialog()
 	case "search":
 		a.openSearchDialog()
 	case T("Agents"):

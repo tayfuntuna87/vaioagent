@@ -36,5 +36,6 @@ fi
 
 echo "Vaio Agent kuruldu: $BIN_DIR/vaio_agent"
 echo "Calistirmak icin:"
-echo "  $BIN_DIR/vaio_agent --web   (tarayici arayuzu)"
+echo "  $BIN_DIR/vaio_agent         (yerel Linux uygulamasi - X11)"
+echo "  $BIN_DIR/vaio_agent --web   (tarayici / web arayuzu)"
 echo "  $BIN_DIR/vaio_agent --cli   (terminal modu)"

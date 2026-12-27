@@ -1,10 +1,13 @@
-# Vaio Agent • v1.0.0 — by Tayfun Tuna
+# Vaio Agent • v1.1.0 — by Tayfun Tuna
 
-A lightweight native **Win32 desktop AI agent** powered by the **OpenCode Go** API — built specifically for low-spec hardware like the **Sony Vaio P** (Intel Atom, ~2 GB RAM, Windows 7 SP1 32-bit).
+A lightweight native **Win32 & Linux X11 desktop AI agent** powered by the **OpenCode Go** API — built specifically for low-spec hardware like the **Sony Vaio P** (Intel Atom, ~2 GB RAM, Windows 7 SP1 32-bit & Debian 12 / antiX `i386`).
 
-- **No Chrome / WebView / Electron** — pure native Win32 GUI (`user32`, `gdi32`, `comctl32`, `comdlg32`, `shell32`)
-- **Zero external Go dependencies** — standard library only, `CGO_ENABLED=0`, `GOARCH=386`, Go 1.20.14
-- **Single portable `.exe`** (~7.5 MB) with embedded glowing **VAIO** hero banner and purple **V** icon
+- **No Chrome / WebView / Electron** — pure native Win32 GUI on Windows and pure-Go native X11 GUI on Linux (`CGO_ENABLED=0`, `GOARCH=386`, Go 1.20.14)
+- **Web UI included in the same binary** — run `--web` anytime if you prefer the browser interface (or `--cli` for terminal mode)
+- **Built-in Update Checker** — "Check for Updates" button in both the native app and Web UI checks GitHub Releases, downloads/installs updates when possible, or opens the download page directly
+- **Single portable executable** with embedded glowing **VAIO** hero banner and purple **V** icon
+
+> **AI Agent / Contributor Note:** All future feature and UI changes MUST be applied to **both** Linux versions (**Linux Native Application** and **Linux Web UI**) as well as the Windows Native Application. See [AGENTS.md](AGENTS.md).
 
 ## Features
 - **Tabbed sessions** with automatic persistence (`%APPDATA%\VaioAgent\sessions.json`)
