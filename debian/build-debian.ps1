@@ -19,7 +19,7 @@ $env:GO386 = 'sse2'
 if ($LASTEXITCODE) { throw 'Go vet (linux/386) basarisiz' }
 
 # Normalize line endings to LF for Linux shell scripts / desktop file
-foreach ($f in @('install.sh', 'uninstall.sh', 'vaio-agent.desktop')) {
+foreach ($f in @('install.sh', 'uninstall.sh', 'update.sh', 'vaio-agent.desktop')) {
     $p = Join-Path $debianDir $f
     if (Test-Path -LiteralPath $p) {
         $text = [System.IO.File]::ReadAllText($p) -replace "`r`n", "`n"
@@ -37,7 +37,7 @@ Copy-Item -LiteralPath (Join-Path $rootDir 'vaio-icon.png') -Destination (Join-P
 # Package archive preserving structure (tar.gz preferred for Linux)
 $archive = Join-Path $debianDir "vaio-agent-debian-i386-v$version.tar.gz"
 if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
-tar -czf $archive -C $debianDir vaio_agent install.sh uninstall.sh vaio-agent.desktop vaio-icon.png config.example.json README-debian.md
+tar -czf $archive -C $debianDir vaio_agent install.sh uninstall.sh update.sh vaio-agent.desktop vaio-icon.png config.example.json README-debian.md
 if ($LASTEXITCODE) { throw 'tar.gz arsivi olusturulamadi' }
 
 Write-Host "Debian/antiX build OK (v$version) -> $outBin"

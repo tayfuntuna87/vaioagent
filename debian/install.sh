@@ -24,6 +24,11 @@ mkdir -p "$BIN_DIR" "$ICON_DIR" "$APP_DIR"
 cp "$BIN_SRC" "$BIN_DIR/vaio_agent"
 chmod 0755 "$BIN_DIR/vaio_agent"
 
+if [ -f "$SCRIPT_DIR/update.sh" ]; then
+    cp "$SCRIPT_DIR/update.sh" "$BIN_DIR/vaio-update"
+    chmod 0755 "$BIN_DIR/vaio-update"
+fi
+
 if [ -f "$SCRIPT_DIR/vaio-icon.png" ]; then
     cp "$SCRIPT_DIR/vaio-icon.png" "$ICON_DIR/vaio-agent.png"
     chmod 0644 "$ICON_DIR/vaio-agent.png"

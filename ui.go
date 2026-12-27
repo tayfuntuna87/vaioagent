@@ -215,6 +215,12 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 			}
 			res := downloadOrInstallUpdate(info)
 			answer(res)
+			if res.Restarting {
+				go func() {
+					time.Sleep(600 * time.Millisecond)
+					os.Exit(0)
+				}()
+			}
 		case "chat":
 			if c.Key == "" || x.Session == "" || len(x.Session) > 80 || strings.TrimSpace(x.Text) == "" {
 				http.Error(w, "Key or message missing.", 400)

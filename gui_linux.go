@@ -256,6 +256,13 @@ func runGUI(c config) bool {
 			app.updStatusMsg = dr.Message
 			app.showToast(dr.Message)
 			app.dirty = true
+			if dr.Restarting {
+				app.render()
+				app.savePrefs()
+				app.saveSessions()
+				time.Sleep(350 * time.Millisecond)
+				return true
+			}
 		case <-caretTicker.C:
 			if app.toast != "" && time.Now().After(app.toastUntil) {
 				app.toast = ""
