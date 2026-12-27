@@ -264,6 +264,7 @@ public final class MainActivity extends Activity {
         promptInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(14));
         promptInput.setMaxLines(isShortHeight ? 3 : 5);
         promptInput.setMinLines(1);
+        promptInput.setHorizontallyScrolling(false);
         promptInput.setGravity(Gravity.TOP | Gravity.START);
         promptInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         promptInput.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
