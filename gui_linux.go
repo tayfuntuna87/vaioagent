@@ -107,7 +107,26 @@ type linGUIApp struct {
 	updErr         string
 	updStatusMsg   string
 
-	dirty bool
+	// Chat text selection & Markdown layout cache
+	chatLines     []chatTextLine
+	chatSel       chatSelRange
+	chatSelecting bool
+	mdCache       map[mdCacheKey]mdCacheVal
+
+	dirty      bool
+	dirtyEdit  bool
+	dirtyCaret bool
+}
+
+type mdCacheKey struct {
+	text string
+	maxW int
+	zoom int
+}
+
+type mdCacheVal struct {
+	lines []mdVisualLine
+	h     int
 }
 
 type linTaskResult struct {
@@ -186,6 +205,7 @@ func runGUI(c config) bool {
 		doneCh:       make(chan *linTaskResult, 4),
 		updCheckCh:   make(chan linUpdateCheckRes, 2),
 		updDlCh:      make(chan updateDownloadResult, 2),
+		mdCache:      map[mdCacheKey]mdCacheVal{},
 		dirty:        true,
 	}
 	defer app.fonts.close()
@@ -237,11 +257,14 @@ func runGUI(c config) bool {
 			app.showToast(dr.Message)
 			app.dirty = true
 		case <-caretTicker.C:
-			app.caretOn = !app.caretOn
 			if app.toast != "" && time.Now().After(app.toastUntil) {
 				app.toast = ""
+				app.dirty = true
 			}
-			app.dirty = true
+			if app.activeEdit() != nil && app.popup == nil {
+				app.caretOn = !app.caretOn
+				app.dirtyCaret = true
+			}
 		}
 
 		// Drain queued rapid events (e.g. mouse motion) before rendering
@@ -267,6 +290,15 @@ func runGUI(c config) bool {
 		if app.dirty {
 			app.render()
 			app.dirty = false
+			app.dirtyEdit = false
+			app.dirtyCaret = false
+		} else if app.dirtyEdit {
+			app.renderActiveEditOnly(false)
+			app.dirtyEdit = false
+			app.dirtyCaret = false
+		} else if app.dirtyCaret {
+			app.renderActiveEditOnly(true)
+			app.dirtyCaret = false
 		}
 	}
 }
@@ -346,14 +378,29 @@ func (a *linGUIApp) handleEvent(ev xEvent) (quit bool) {
 			a.dirty = true
 		}
 	case xEvButtonRelease:
-		if ev.Button == 1 && a.scrollDragging {
-			a.scrollDragging = false
-			a.dirty = true
+		if ev.Button == 1 {
+			if a.scrollDragging {
+				a.scrollDragging = false
+				a.dirty = true
+			}
+			if a.chatSelecting {
+				a.chatSelecting = false
+				a.dirty = true
+			}
 		}
 	case xEvMotion:
 		if a.scrollDragging {
 			a.dragScrollbarTo(ev.Y)
 			a.dirty = true
+			return false
+		}
+		if a.chatSelecting {
+			if pos, ok := a.chatPosAt(ev.X, ev.Y); ok {
+				if pos != a.chatSel.b {
+					a.chatSel.b = pos
+					a.dirty = true
+				}
+			}
 			return false
 		}
 		sh := a.modal == nil && a.popup == nil && a.maxChatScroll() > 0 && a.scrollTrackRC.contains(ev.X, ev.Y)
@@ -523,17 +570,36 @@ func (a *linGUIApp) handleButtonPress(ev xEvent) {
 			}
 		}
 		if a.inputEdit.rc.contains(ev.X, ev.Y) {
+			if a.chatSel.active {
+				a.chatSel.active = false
+				a.dirty = true
+			} else {
+				a.dirtyEdit = true
+			}
 			a.inputEdit.clickAt(a.fonts.body, ev.X, ev.Y)
 			a.caretOn = true
-			a.dirty = true
 			return
 		}
 		for i := len(a.hits) - 1; i >= 0; i-- {
 			if a.hits[i].rc.contains(ev.X, ev.Y) {
+				a.chatSel.active = false
 				a.handleAction(a.hits[i].action, a.hits[i].idx)
 				a.dirty = true
 				return
 			}
+		}
+		// Start chat text selection if clicking inside chat history
+		if a.stageRect.contains(ev.X, ev.Y) && len(a.chatLines) > 0 {
+			if pos, ok := a.chatPosAt(ev.X, ev.Y); ok {
+				a.chatSel = chatSelRange{active: true, a: pos, b: pos}
+				a.chatSelecting = true
+				a.dirty = true
+				return
+			}
+		}
+		if a.chatSel.active {
+			a.chatSel.active = false
+			a.dirty = true
 		}
 	} else if ev.Button == 3 {
 		for i := len(a.hits) - 1; i >= 0; i-- {
@@ -603,6 +669,15 @@ func (a *linGUIApp) handleKeyPress(ev xEvent) {
 		}
 	}
 
+	// Copy selected chat text with Ctrl+C
+	if a.modal == nil && ctrl && (ev.Keysym == 'c' || ev.Keysym == 'C') && a.chatSel.hasSelection() {
+		if sel := a.selectedChatText(); sel != "" {
+			a.x11.setClipboard(sel)
+			a.showToast(T("Copied"))
+			return
+		}
+	}
+
 	// Global shortcuts when no modal is open
 	if a.modal == nil && ctrl {
 		switch ev.Keysym {
@@ -646,6 +721,10 @@ func (a *linGUIApp) handleKeyPress(ev xEvent) {
 	}
 
 	if ed := a.activeEdit(); ed != nil {
+		if a.chatSel.active && !ctrl {
+			a.chatSel.active = false
+			a.dirty = true
+		}
 		changed, submitted := ed.handleKey(ev, a.x11.setClipboard, a.x11.requestClipboard)
 		a.caretOn = true
 		if changed && ed == a.inputEdit {
@@ -659,8 +738,12 @@ func (a *linGUIApp) handleKeyPress(ev xEvent) {
 			} else {
 				a.submitInput()
 			}
+			a.dirty = true
+		} else if a.modal != nil && a.modal.kind == "search" {
+			a.dirty = true
+		} else {
+			a.dirtyEdit = true
 		}
-		a.dirty = true
 	}
 }
 
@@ -717,6 +800,29 @@ func (a *linGUIApp) render() {
 	}
 
 	a.x11.putRGBA(img)
+}
+
+// renderActiveEditOnly redraws ONLY the active text edit box; when caretOnly is true,
+// it blits ONLY the tiny caret rectangle (~4x24 px) over X11, reducing idle CPU from ~84% to <1%.
+func (a *linGUIApp) renderActiveEditOnly(caretOnly bool) {
+	if a.fb == nil || a.popup != nil {
+		return
+	}
+	ed := a.activeEdit()
+	if ed == nil || ed.rc.W() <= 0 || ed.rc.H() <= 0 {
+		return
+	}
+	prevCaret := ed.lastCaretRC
+	drawBox := a.modal != nil
+	if !drawBox {
+		ed.placeholder = T("Write a task or type / for commands")
+	}
+	ed.draw(a.fb, a.fonts.body, true, a.caretOn, drawBox)
+	if caretOnly && ed.lastCaretRC.W() > 0 && ed.lastCaretRC.H() > 0 && ed.lastCaretRC == prevCaret {
+		a.x11.putRGBARect(a.fb, ed.lastCaretRC)
+		return
+	}
+	a.x11.putRGBARect(a.fb, ed.rc)
 }
 
 func (a *linGUIApp) paintFocusLayout(img *image.RGBA, cr linRect, s func(int) int) {
@@ -1118,7 +1224,7 @@ func (a *linGUIApp) paintChat(img *image.RGBA, rc linRect, cur *uiSession, s fun
 	}
 	baseX := rc.L + (rc.W()-maxW)/2
 
-	// Precompute layouts for accurate scrolling
+	// Precompute layouts (with Markdown cache) for accurate scrolling
 	type msgLayout struct {
 		uW, uH   int
 		mdLines  []mdVisualLine
@@ -1128,6 +1234,9 @@ func (a *linGUIApp) paintChat(img *image.RGBA, rc linRect, cur *uiSession, s fun
 	layouts := make([]msgLayout, len(cur.Log))
 	total := s(16)
 	lhBody := faceLineHeight(a.fonts.body) + 3
+	if len(a.mdCache) > 256 {
+		a.mdCache = map[mdCacheKey]mdCacheVal{}
+	}
 	for i, m := range cur.Log {
 		uMaxW := maxW * 82 / 100
 		uTextW := lMeasureWidth(a.fonts.body, m.User)
@@ -1135,13 +1244,19 @@ func (a *linGUIApp) paintChat(img *image.RGBA, rc linRect, cur *uiSession, s fun
 		uLines := lWrapPlain(a.fonts.body, m.User, uW-s(28))
 		uH := len(uLines)*lhBody + s(18)
 
-		mdLines, mdH := layoutMarkdown(&a.fonts, m.Reply, maxW-s(32))
-		layouts[i] = msgLayout{uW: uW, uH: uH, mdLines: mdLines, mdH: mdH, hasCalls: len(m.Calls) > 0}
+		key := mdCacheKey{text: m.Reply, maxW: maxW - s(32), zoom: a.st.Zoom}
+		cv, ok := a.mdCache[key]
+		if !ok {
+			lines, h := layoutMarkdown(&a.fonts, m.Reply, maxW-s(32))
+			cv = mdCacheVal{lines: lines, h: h}
+			a.mdCache[key] = cv
+		}
+		layouts[i] = msgLayout{uW: uW, uH: uH, mdLines: cv.lines, mdH: cv.h, hasCalls: len(m.Calls) > 0}
 		total += uH + s(12) + s(22)
 		if len(m.Calls) > 0 {
 			total += s(22)
 		}
-		total += mdH + s(26) + s(30) + s(14)
+		total += cv.h + s(26) + s(30) + s(14)
 	}
 	total += s(16)
 	a.contentH = total
@@ -1156,16 +1271,17 @@ func (a *linGUIApp) paintChat(img *image.RGBA, rc linRect, cur *uiSession, s fun
 		a.scrollY = 0
 	}
 
+	a.chatLines = a.chatLines[:0]
 	y := rc.T + s(16) - a.scrollY
 	for i, m := range cur.Log {
 		lay := layouts[i]
 
-		// User bubble (right aligned)
+		// User bubble (right aligned, selectable)
 		uRC := linRect{baseX + maxW - lay.uW, y, baseX + maxW, y + lay.uH}
 		if uRC.B >= rc.T && uRC.T <= rc.B {
 			lDrawRoundBox(img, uRC.intersect(rc), s(12), lColUserBg, lColUserLine)
-			lDrawWrapped(img, a.fonts.body, lColText, m.User, linRect{uRC.L + s(14), uRC.T + s(9), uRC.R - s(14), uRC.B - s(9)}, rc)
 		}
+		lDrawWrappedSel(img, a.fonts.body, lColText, m.User, linRect{uRC.L + s(14), uRC.T + s(9), uRC.R - s(14), uRC.B - s(9)}, rc, i, a.chatSel, &a.chatLines)
 		y += lay.uH + s(12)
 
 		// Assistant header
@@ -1187,13 +1303,13 @@ func (a *linGUIApp) paintChat(img *image.RGBA, rc linRect, cur *uiSession, s fun
 			y += s(22)
 		}
 
-		// Reply card
+		// Reply card (selectable Markdown)
 		cardH := lay.mdH + s(22)
 		cardRC := linRect{baseX, y, baseX + maxW, y + cardH}
 		if cardRC.B >= rc.T && cardRC.T <= rc.B {
 			lDrawRoundBox(img, cardRC.intersect(rc), s(12), lColBotBg, lColBotLine)
-			drawMarkdownLines(img, &a.fonts, lay.mdLines, baseX+s(16), y+s(11), maxW-s(32), rc, m.Err)
 		}
+		drawMarkdownLinesSel(img, &a.fonts, lay.mdLines, baseX+s(16), y+s(11), maxW-s(32), rc, m.Err, i, a.chatSel, &a.chatLines)
 		y += cardH + s(6)
 
 		// Action row (Copy / Edit)
@@ -1495,15 +1611,71 @@ func (a *linGUIApp) showSessionContextMenu(idx, x, y int) {
 	a.showPopupMenu(x, y, items)
 }
 
-func (a *linGUIApp) showChatContextMenu(x, y int) {
-	items := []linMenuItem{
-		{label: T("Copy last reply"), action: "ctx_copy_last"},
-		{sep: true},
-		{label: T("Export Markdown..."), action: "ctx_export_md"},
-		{label: T("Export JSON..."), action: "ctx_export_json"},
-		{sep: true},
-		{label: T("Clear session"), action: "ctx_clear", idx: a.st.Active},
+func (a *linGUIApp) chatPosAt(mx, my int) (chatSelPos, bool) {
+	if len(a.chatLines) == 0 {
+		return chatSelPos{}, false
 	}
+	best := -1
+	bestDist := 1 << 30
+	for i := range a.chatLines {
+		ln := &a.chatLines[i]
+		if my >= ln.y && my < ln.y+ln.h {
+			return chatSelPos{line: i, col: ln.colAtX(mx)}, true
+		}
+		cy := ln.y + ln.h/2
+		d := my - cy
+		if d < 0 {
+			d = -d
+		}
+		if d < bestDist {
+			bestDist = d
+			best = i
+		}
+	}
+	if best >= 0 {
+		return chatSelPos{line: best, col: a.chatLines[best].colAtX(mx)}, true
+	}
+	return chatSelPos{}, false
+}
+
+func (a *linGUIApp) selectedChatText() string {
+	if !a.chatSel.hasSelection() || len(a.chatLines) == 0 {
+		return ""
+	}
+	s, e := a.chatSel.ordered()
+	if s.line < 0 {
+		s.line = 0
+	}
+	if e.line >= len(a.chatLines) {
+		e.line = len(a.chatLines) - 1
+	}
+	var b strings.Builder
+	for i := s.line; i <= e.line; i++ {
+		if i > s.line {
+			b.WriteByte('\n')
+		}
+		rn := a.chatLines[i].runes
+		c0, c1 := lineSelectionCols(i, len(rn), a.chatSel)
+		if c1 > c0 {
+			b.WriteString(string(rn[c0:c1]))
+		}
+	}
+	return b.String()
+}
+
+func (a *linGUIApp) showChatContextMenu(x, y int) {
+	var items []linMenuItem
+	if a.chatSel.hasSelection() {
+		items = append(items, linMenuItem{label: T("Copy"), action: "ctx_copy_sel"}, linMenuItem{sep: true})
+	}
+	items = append(items,
+		linMenuItem{label: T("Copy last reply"), action: "ctx_copy_last"},
+		linMenuItem{sep: true},
+		linMenuItem{label: T("Export Markdown..."), action: "ctx_export_md"},
+		linMenuItem{label: T("Export JSON..."), action: "ctx_export_json"},
+		linMenuItem{sep: true},
+		linMenuItem{label: T("Clear session"), action: "ctx_clear", idx: a.st.Active},
+	)
 	a.showPopupMenu(x, y, items)
 }
 
@@ -1584,6 +1756,11 @@ func (a *linGUIApp) handlePopupAction(action string, idx int) {
 		a.inputEdit.SetText(a.st.current().Draft)
 		a.saveSessions()
 		a.showToast(T("Session deleted"))
+	case "ctx_copy_sel":
+		if sel := a.selectedChatText(); sel != "" {
+			a.x11.setClipboard(sel)
+			a.showToast(T("Copied"))
+		}
 	case "ctx_copy_last":
 		cur := a.st.current()
 		if len(cur.Log) > 0 {

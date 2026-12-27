@@ -683,13 +683,28 @@ func (x *x11Conn) setFullscreen(enable bool) {
 	_, _ = x.sendReq(req)
 }
 
-// putRGBA blits an *image.RGBA onto the X11 window using chunked ZPixmap PutImage.
+// putRGBA blits the entire *image.RGBA onto the X11 window.
 func (x *x11Conn) putRGBA(img *image.RGBA) {
 	if img == nil {
 		return
 	}
-	w := img.Bounds().Dx()
-	h := img.Bounds().Dy()
+	b := img.Bounds()
+	x.putRGBARect(img, linRect{b.Min.X, b.Min.Y, b.Max.X, b.Max.Y})
+}
+
+// putRGBARect blits ONLY the specified sub-rectangle of *image.RGBA onto the X11 window
+// using chunked ZPixmap PutImage. Dramatically reduces CPU and X11 bandwidth for caret blinks and typing.
+func (x *x11Conn) putRGBARect(img *image.RGBA, rc linRect) {
+	if img == nil {
+		return
+	}
+	b := img.Bounds()
+	x0 := maxInt(rc.L, b.Min.X)
+	y0 := maxInt(rc.T, b.Min.Y)
+	x1 := minInt(rc.R, b.Max.X)
+	y1 := minInt(rc.B, b.Max.Y)
+	w := x1 - x0
+	h := y1 - y0
 	if w <= 0 || h <= 0 {
 		return
 	}
@@ -707,10 +722,10 @@ func (x *x11Conn) putRGBA(img *image.RGBA) {
 	}
 
 	chunkBuf := make([]byte, 24+rowsPerChunk*rowBytes)
-	for y0 := 0; y0 < h; y0 += rowsPerChunk {
+	for dy := 0; dy < h; dy += rowsPerChunk {
 		ch := rowsPerChunk
-		if y0+ch > h {
-			ch = h - y0
+		if dy+ch > h {
+			ch = h - dy
 		}
 		reqBytes := 24 + ch*rowBytes
 		chunkBuf[0] = 72 // PutImage
@@ -720,8 +735,8 @@ func (x *x11Conn) putRGBA(img *image.RGBA) {
 		binary.LittleEndian.PutUint32(chunkBuf[8:12], x.gc)
 		binary.LittleEndian.PutUint16(chunkBuf[12:14], uint16(w))
 		binary.LittleEndian.PutUint16(chunkBuf[14:16], uint16(ch))
-		binary.LittleEndian.PutUint16(chunkBuf[16:18], 0)
-		binary.LittleEndian.PutUint16(chunkBuf[18:20], uint16(y0))
+		binary.LittleEndian.PutUint16(chunkBuf[16:18], uint16(x0))
+		binary.LittleEndian.PutUint16(chunkBuf[18:20], uint16(y0+dy))
 		chunkBuf[20] = 0
 		chunkBuf[21] = x.rootDepth
 		chunkBuf[22] = 0
@@ -729,7 +744,7 @@ func (x *x11Conn) putRGBA(img *image.RGBA) {
 
 		dst := 24
 		for row := 0; row < ch; row++ {
-			src := (y0 + row) * img.Stride
+			src := (y0+dy+row)*img.Stride + x0*4
 			for col := 0; col < w; col++ {
 				// Convert RGBA -> BGRX (standard X11 little-endian 24/32-bit TrueColor)
 				chunkBuf[dst] = img.Pix[src+2]
