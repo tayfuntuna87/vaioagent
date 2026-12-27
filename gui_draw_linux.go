@@ -523,29 +523,118 @@ func lWrapPlain(f font.Face, s string, maxW int) []string {
 	return out
 }
 
-func lDrawWrapped(img *image.RGBA, f font.Face, col color.RGBA, s string, rc linRect, clip linRect) int {
+type chatSelPos struct {
+	line int
+	col  int
+}
+
+type chatSelRange struct {
+	active bool
+	a, b   chatSelPos
+}
+
+func (sr chatSelRange) ordered() (chatSelPos, chatSelPos) {
+	if sr.a.line < sr.b.line || (sr.a.line == sr.b.line && sr.a.col <= sr.b.col) {
+		return sr.a, sr.b
+	}
+	return sr.b, sr.a
+}
+
+func (sr chatSelRange) hasSelection() bool {
+	return sr.active && (sr.a.line != sr.b.line || sr.a.col != sr.b.col)
+}
+
+type chatTextLine struct {
+	x, y, w, h int
+	runes      []rune
+	face       font.Face
+	msgIdx     int
+}
+
+func (ln *chatTextLine) colAtX(mx int) int {
+	if len(ln.runes) == 0 || mx <= ln.x {
+		return 0
+	}
+	rel := mx - ln.x
+	for i := 1; i <= len(ln.runes); i++ {
+		if lMeasureWidth(ln.face, string(ln.runes[:i])) >= rel {
+			prev := lMeasureWidth(ln.face, string(ln.runes[:i-1]))
+			cur := lMeasureWidth(ln.face, string(ln.runes[:i]))
+			if rel-prev < cur-rel {
+				return i - 1
+			}
+			return i
+		}
+	}
+	return len(ln.runes)
+}
+
+func lineSelectionCols(lineIdx, nRunes int, sel chatSelRange) (int, int) {
+	if !sel.hasSelection() {
+		return 0, 0
+	}
+	s, e := sel.ordered()
+	if lineIdx < s.line || lineIdx > e.line {
+		return 0, 0
+	}
+	c0 := 0
+	c1 := nRunes
+	if lineIdx == s.line {
+		c0 = minInt(maxInt(s.col, 0), nRunes)
+	}
+	if lineIdx == e.line {
+		c1 = minInt(maxInt(e.col, 0), nRunes)
+	}
+	if c1 <= c0 {
+		return 0, 0
+	}
+	return c0, c1
+}
+
+func lDrawWrappedSel(img *image.RGBA, f font.Face, col color.RGBA, s string, rc linRect, clip linRect, msgIdx int, sel chatSelRange, outLines *[]chatTextLine) int {
 	lines := lWrapPlain(f, s, rc.W())
 	lh := faceLineHeight(f) + 3
 	asc := faceAscent(f)
 	effClip := image.Rect(clip.L, clip.T, clip.R, clip.B).Intersect(img.Bounds())
-	if effClip.Empty() {
-		return len(lines) * lh
-	}
-	sub := img.SubImage(effClip).(*image.RGBA)
-	d := &font.Drawer{
-		Dst:  sub,
-		Src:  image.NewUniform(col),
-		Face: f,
+	var sub *image.RGBA
+	if !effClip.Empty() {
+		sub = img.SubImage(effClip).(*image.RGBA)
 	}
 	y := rc.T
 	for _, ln := range lines {
-		if y+lh >= clip.T && y <= clip.B {
-			d.Dot = fixed.P(rc.L, y+asc)
+		rn := []rune(ln)
+		lineIdx := -1
+		if outLines != nil {
+			lineIdx = len(*outLines)
+			*outLines = append(*outLines, chatTextLine{
+				x: rc.L, y: y, w: rc.W(), h: lh,
+				runes: rn, face: f, msgIdx: msgIdx,
+			})
+		}
+		if sub != nil && y+lh >= clip.T && y <= clip.B {
+			if lineIdx >= 0 {
+				c0, c1 := lineSelectionCols(lineIdx, len(rn), sel)
+				if c1 > c0 {
+					sx1 := rc.L + lMeasureWidth(f, string(rn[:c0]))
+					sx2 := rc.L + lMeasureWidth(f, string(rn[:c1]))
+					lFillRect(img, linRect{sx1, y, sx2, y + lh}.intersect(clip), lColSelBg)
+				}
+			}
+			d := &font.Drawer{
+				Dst:  sub,
+				Src:  image.NewUniform(col),
+				Face: f,
+				Dot:  fixed.P(rc.L, y+asc),
+			}
 			d.DrawString(ln)
 		}
 		y += lh
 	}
 	return len(lines) * lh
+}
+
+func lDrawWrapped(img *image.RGBA, f font.Face, col color.RGBA, s string, rc linRect, clip linRect) int {
+	return lDrawWrappedSel(img, f, col, s, rc, clip, -1, chatSelRange{}, nil)
 }
 
 // Styled markdown block rendering for Vaio replies
@@ -674,20 +763,42 @@ func splitKeepSpaces(s string) []string {
 	return out
 }
 
-func drawMarkdownLines(img *image.RGBA, fonts *linFonts, lines []mdVisualLine, x, y, maxW int, clip linRect, isErr bool) {
+func drawMarkdownLinesSel(img *image.RGBA, fonts *linFonts, lines []mdVisualLine, x, y, maxW int, clip linRect, isErr bool, msgIdx int, sel chatSelRange, outLines *[]chatTextLine) {
 	effClip := image.Rect(clip.L, clip.T, clip.R, clip.B).Intersect(img.Bounds())
-	if effClip.Empty() {
-		return
+	var sub *image.RGBA
+	if !effClip.Empty() {
+		sub = img.SubImage(effClip).(*image.RGBA)
 	}
-	sub := img.SubImage(effClip).(*image.RGBA)
 	curY := y
 	for _, ln := range lines {
-		if curY+ln.height >= clip.T && curY <= clip.B {
+		var plainBuf strings.Builder
+		for _, sp := range ln.spans {
+			plainBuf.WriteString(sp.Text)
+		}
+		rn := []rune(plainBuf.String())
+		lineIdx := -1
+		if outLines != nil {
+			lineIdx = len(*outLines)
+			fRef := fonts.body
+			if ln.isCode {
+				fRef = fonts.mono
+			}
+			*outLines = append(*outLines, chatTextLine{
+				x: x, y: curY, w: maxW, h: ln.height,
+				runes: rn, face: fRef, msgIdx: msgIdx,
+			})
+		}
+		if sub != nil && curY+ln.height >= clip.T && curY <= clip.B {
 			if ln.isCode {
 				codeRC := linRect{x - 4, curY - 1, x + maxW + 4, curY + ln.height + 1}.intersect(clip)
 				lFillRect(img, codeRC, lColPreBg)
 			}
+			c0, c1 := 0, 0
+			if lineIdx >= 0 {
+				c0, c1 = lineSelectionCols(lineIdx, len(rn), sel)
+			}
 			curX := x
+			runePos := 0
 			for _, sp := range ln.spans {
 				f := fonts.body
 				col := lColText
@@ -712,11 +823,22 @@ func drawMarkdownLines(img *image.RGBA, fonts *linFonts, lines []mdVisualLine, x
 						col = lColDim
 					}
 				}
+				spRunes := []rune(sp.Text)
 				tw := lMeasureWidth(f, sp.Text)
 				if sp.Style == mdCode {
 					pill := linRect{curX, curY + 1, curX + tw + 8, curY + ln.height - 2}.intersect(clip)
 					lDrawRoundBox(img, pill, 4, lColCodeBg, lColNone)
 					curX += 4
+				}
+				// Highlight selected portion of this span
+				if c1 > c0 {
+					a := maxInt(c0, runePos) - runePos
+					b := minInt(c1, runePos+len(spRunes)) - runePos
+					if b > a {
+						sx1 := curX + lMeasureWidth(f, string(spRunes[:a]))
+						sx2 := curX + lMeasureWidth(f, string(spRunes[:b]))
+						lFillRect(img, linRect{sx1, curY, sx2, curY + ln.height}.intersect(clip), lColSelBg)
+					}
 				}
 				d := &font.Drawer{
 					Dst:  sub,
@@ -729,10 +851,15 @@ func drawMarkdownLines(img *image.RGBA, fonts *linFonts, lines []mdVisualLine, x
 				if sp.Style == mdCode {
 					curX += 4
 				}
+				runePos += len(spRunes)
 			}
 		}
 		curY += ln.height
 	}
+}
+
+func drawMarkdownLines(img *image.RGBA, fonts *linFonts, lines []mdVisualLine, x, y, maxW int, clip linRect, isErr bool) {
+	drawMarkdownLinesSel(img, fonts, lines, x, y, maxW, clip, isErr, -1, chatSelRange{}, nil)
 }
 
 // ---------- In-app UTF-8 TextEdit Widget ----------
@@ -747,6 +874,82 @@ type linTextEdit struct {
 	rc          linRect
 	scrollY     int
 	scrollX     int
+	lastFace    font.Face
+	lastCaretRC linRect
+}
+
+type editVisLine struct {
+	start int
+	end   int
+}
+
+func (e *linTextEdit) wrapVisualLines(f font.Face, maxW int) []editVisLine {
+	disp := e.displayRunes()
+	if maxW < 24 {
+		maxW = 24
+	}
+	var out []editVisLine
+	pStart := 0
+	for i := 0; i <= len(disp); i++ {
+		if i < len(disp) && disp[i] != '\n' {
+			continue
+		}
+		// Wrap paragraph disp[pStart:i] to fit maxW
+		if i == pStart || f == nil {
+			out = append(out, editVisLine{pStart, i})
+		} else {
+			cur := pStart
+			for cur < i {
+				if lMeasureWidth(f, string(disp[cur:i])) <= maxW {
+					out = append(out, editVisLine{cur, i})
+					break
+				}
+				end := cur + 1
+				lastSpace := -1
+				for end <= i {
+					if disp[end-1] == ' ' {
+						lastSpace = end - 1
+					}
+					if lMeasureWidth(f, string(disp[cur:end])) > maxW {
+						if lastSpace >= cur {
+							end = lastSpace + 1
+						} else if end > cur+1 {
+							end--
+						}
+						break
+					}
+					end++
+				}
+				if end <= cur {
+					end = cur + 1
+				}
+				if end > i {
+					end = i
+				}
+				out = append(out, editVisLine{cur, end})
+				cur = end
+			}
+		}
+		pStart = i + 1
+	}
+	if len(out) == 0 {
+		out = append(out, editVisLine{0, 0})
+	}
+	return out
+}
+
+func (e *linTextEdit) cursorVisualLine(lns []editVisLine) int {
+	for i, ls := range lns {
+		if e.cursor >= ls.start && e.cursor < ls.end {
+			return i
+		}
+		if e.cursor == ls.end {
+			if i == len(lns)-1 || lns[i+1].start > ls.end {
+				return i
+			}
+		}
+	}
+	return len(lns) - 1
 }
 
 func newLinTextEdit(text string, multiline, password bool, placeholder string) *linTextEdit {
@@ -899,6 +1102,12 @@ func (e *linTextEdit) handleKey(ev xEvent, clipSet func(string), clipReq func())
 		moveCursor(e.cursor + 1)
 		return false, false
 	case xkHome:
+		if e.multiline && e.lastFace != nil {
+			lns := e.wrapVisualLines(e.lastFace, maxInt(24, e.rc.W()-16))
+			li := e.cursorVisualLine(lns)
+			moveCursor(lns[li].start)
+			return false, false
+		}
 		i := e.cursor
 		for i > 0 && e.text[i-1] != '\n' {
 			i--
@@ -906,6 +1115,12 @@ func (e *linTextEdit) handleKey(ev xEvent, clipSet func(string), clipReq func())
 		moveCursor(i)
 		return false, false
 	case xkEnd:
+		if e.multiline && e.lastFace != nil {
+			lns := e.wrapVisualLines(e.lastFace, maxInt(24, e.rc.W()-16))
+			li := e.cursorVisualLine(lns)
+			moveCursor(lns[li].end)
+			return false, false
+		}
 		i := e.cursor
 		for i < len(e.text) && e.text[i] != '\n' {
 			i++
@@ -914,20 +1129,13 @@ func (e *linTextEdit) handleKey(ev xEvent, clipSet func(string), clipReq func())
 		return false, false
 	case xkUp:
 		if e.multiline {
-			ls := e.cursor
-			for ls > 0 && e.text[ls-1] != '\n' {
-				ls--
-			}
-			col := e.cursor - ls
-			if ls > 0 {
-				prevEnd := ls - 1
-				prevStart := prevEnd
-				for prevStart > 0 && e.text[prevStart-1] != '\n' {
-					prevStart--
-				}
-				target := prevStart + col
-				if target > prevEnd {
-					target = prevEnd
+			lns := e.wrapVisualLines(e.lastFace, maxInt(24, e.rc.W()-16))
+			li := e.cursorVisualLine(lns)
+			if li > 0 {
+				col := e.cursor - lns[li].start
+				target := lns[li-1].start + col
+				if target > lns[li-1].end {
+					target = lns[li-1].end
 				}
 				moveCursor(target)
 			} else {
@@ -937,24 +1145,13 @@ func (e *linTextEdit) handleKey(ev xEvent, clipSet func(string), clipReq func())
 		return false, false
 	case xkDown:
 		if e.multiline {
-			ls := e.cursor
-			for ls > 0 && e.text[ls-1] != '\n' {
-				ls--
-			}
-			col := e.cursor - ls
-			le := e.cursor
-			for le < len(e.text) && e.text[le] != '\n' {
-				le++
-			}
-			if le < len(e.text) {
-				nextStart := le + 1
-				nextEnd := nextStart
-				for nextEnd < len(e.text) && e.text[nextEnd] != '\n' {
-					nextEnd++
-				}
-				target := nextStart + col
-				if target > nextEnd {
-					target = nextEnd
+			lns := e.wrapVisualLines(e.lastFace, maxInt(24, e.rc.W()-16))
+			li := e.cursorVisualLine(lns)
+			if li+1 < len(lns) {
+				col := e.cursor - lns[li].start
+				target := lns[li+1].start + col
+				if target > lns[li+1].end {
+					target = lns[li+1].end
 				}
 				moveCursor(target)
 			} else {
@@ -1003,40 +1200,36 @@ func (e *linTextEdit) clickAt(f font.Face, mx, my int) {
 		return
 	}
 	lh := faceLineHeight(f) + 3
-	lineIdx := (my - (e.rc.T + 6) + e.scrollY) / lh
+	lns := e.wrapVisualLines(f, maxInt(24, e.rc.W()-16))
+	lineIdx := (my - (e.rc.T + 4) + e.scrollY) / lh
 	if lineIdx < 0 {
 		lineIdx = 0
 	}
-	curLine := 0
-	ls := 0
-	for i := 0; i <= len(disp); i++ {
-		if i == len(disp) || disp[i] == '\n' {
-			if curLine == lineIdx {
-				relX := mx - (e.rc.L + 8)
-				best := i
-				for k := ls; k <= i; k++ {
-					if lMeasureWidth(f, string(disp[ls:k])) >= relX {
-						best = k
-						break
-					}
-				}
-				e.cursor = best
-				return
-			}
-			curLine++
-			ls = i + 1
+	if lineIdx >= len(lns) {
+		lineIdx = len(lns) - 1
+	}
+	ls := lns[lineIdx]
+	relX := mx - (e.rc.L + 8)
+	best := ls.end
+	for k := ls.start; k <= ls.end; k++ {
+		if lMeasureWidth(f, string(disp[ls.start:k])) >= relX {
+			best = k
+			break
 		}
 	}
-	e.cursor = len(disp)
+	e.cursor = best
 }
 
 func (e *linTextEdit) draw(img *image.RGBA, f font.Face, focused bool, caretOn bool, drawBox bool) {
+	e.lastFace = f
 	if drawBox {
 		border := lColLine
 		if focused {
 			border = lColPurple
 		}
 		lDrawRoundBox(img, e.rc, 7, lColInput, border)
+	} else {
+		lFillRect(img, e.rc, lColInput)
 	}
 	inner := linRect{e.rc.L + 8, e.rc.T + 4, e.rc.R - 8, e.rc.B - 4}
 	if inner.W() <= 4 || inner.H() <= 4 {
@@ -1075,31 +1268,17 @@ func (e *linTextEdit) draw(img *image.RGBA, f font.Face, focused bool, caretOn b
 			d := &font.Drawer{Dst: sub, Src: image.NewUniform(lColText), Face: f, Dot: fixed.P(inner.L-e.scrollX, baseY+asc+1)}
 			d.DrawString(string(disp))
 		}
+		caretX := inner.L + cx - e.scrollX
+		e.lastCaretRC = linRect{caretX - 1, baseY, caretX + 3, baseY + lh}.intersect(inner)
 		if focused && caretOn {
-			caretX := inner.L + cx - e.scrollX
 			lFillRect(img, linRect{caretX, baseY + 1, caretX + 2, baseY + lh - 1}.intersect(inner), lColPurple)
 		}
 		return
 	}
 
-	// Multiline rendering (split by \n)
-	type lineSpan struct{ start, end int }
-	var lns []lineSpan
-	s0 := 0
-	for i := 0; i <= len(disp); i++ {
-		if i == len(disp) || disp[i] == '\n' {
-			lns = append(lns, lineSpan{s0, i})
-			s0 = i + 1
-		}
-	}
-	// Ensure cursor line is visible vertically
-	curLine := 0
-	for i, ls := range lns {
-		if e.cursor >= ls.start && e.cursor <= ls.end {
-			curLine = i
-			break
-		}
-	}
+	// Multiline word-wrapped rendering
+	lns := e.wrapVisualLines(f, inner.W())
+	curLine := e.cursorVisualLine(lns)
 	cy := curLine * lh
 	if cy-e.scrollY > inner.H()-lh {
 		e.scrollY = cy - inner.H() + lh
@@ -1124,9 +1303,12 @@ func (e *linTextEdit) draw(img *image.RGBA, f font.Face, focused bool, caretOn b
 			d := &font.Drawer{Dst: sub, Src: image.NewUniform(lColText), Face: f, Dot: fixed.P(inner.L, ly+asc+1)}
 			d.DrawString(string(disp[ls.start:ls.end]))
 		}
-		if focused && caretOn && i == curLine {
+		if i == curLine {
 			cx := inner.L + lMeasureWidth(f, string(disp[ls.start:e.cursor]))
-			lFillRect(img, linRect{cx, ly + 1, cx + 2, ly + lh - 1}.intersect(inner), lColPurple)
+			e.lastCaretRC = linRect{cx - 1, ly, cx + 3, ly + lh}.intersect(inner)
+			if focused && caretOn {
+				lFillRect(img, linRect{cx, ly + 1, cx + 2, ly + lh - 1}.intersect(inner), lColPurple)
+			}
 		}
 	}
 }
