@@ -67,13 +67,22 @@ type linGUIApp struct {
 	heroImg image.Image
 	iconImg image.Image
 
-	focusMode bool
-	hits      []linHit
-	hoverIdx  int
-	stageRect linRect
-	scrollY   int
-	contentH  int
-	langBtnRC linRect
+	focusMode       bool
+	hits            []linHit
+	hoverIdx        int
+	stageRect       linRect
+	scrollY         int
+	contentH        int
+	scrollTrackRC   linRect
+	scrollThumbRC   linRect
+	scrollUpRC      linRect
+	scrollDownRC    linRect
+	scrollDragging  bool
+	scrollDragOffY  int
+	scrollHover     bool
+	sideRect        linRect
+	sideScroll      int
+	langBtnRC       linRect
 
 	inputEdit *linTextEdit
 	caretOn   bool
@@ -331,11 +340,27 @@ func (a *linGUIApp) handleEvent(ev xEvent) (quit bool) {
 			a.dirty = true
 		}
 	case xEvLeave:
-		if a.hoverIdx != -1 {
+		if a.hoverIdx != -1 || a.scrollHover {
 			a.hoverIdx = -1
+			a.scrollHover = false
+			a.dirty = true
+		}
+	case xEvButtonRelease:
+		if ev.Button == 1 && a.scrollDragging {
+			a.scrollDragging = false
 			a.dirty = true
 		}
 	case xEvMotion:
+		if a.scrollDragging {
+			a.dragScrollbarTo(ev.Y)
+			a.dirty = true
+			return false
+		}
+		sh := a.modal == nil && a.popup == nil && a.maxChatScroll() > 0 && a.scrollTrackRC.contains(ev.X, ev.Y)
+		if sh != a.scrollHover {
+			a.scrollHover = sh
+			a.dirty = true
+		}
 		hits := a.currentHits()
 		found := -1
 		for i := len(hits) - 1; i >= 0; i-- {
@@ -377,9 +402,9 @@ func (a *linGUIApp) currentHits() []linHit {
 func (a *linGUIApp) handleButtonPress(ev xEvent) {
 	// Scroll wheel (X11 Button 4 = up, Button 5 = down)
 	if ev.Button == 4 || ev.Button == 5 {
-		delta := -48
+		delta := -72
 		if ev.Button == 5 {
-			delta = 48
+			delta = 72
 		}
 		if a.modal != nil {
 			a.modal.scrollY += delta
@@ -389,18 +414,18 @@ func (a *linGUIApp) handleButtonPress(ev xEvent) {
 			a.dirty = true
 			return
 		}
-		if a.stageRect.contains(ev.X, ev.Y) {
-			a.scrollY += delta
-			maxS := a.contentH - a.stageRect.H()
-			if maxS < 0 {
-				maxS = 0
+		if a.st.Sidebar && a.sideRect.contains(ev.X, ev.Y) {
+			if ev.Button == 4 && a.sideScroll > 0 {
+				a.sideScroll--
+				a.dirty = true
+			} else if ev.Button == 5 {
+				a.sideScroll++
+				a.dirty = true
 			}
-			if a.scrollY < 0 {
-				a.scrollY = 0
-			}
-			if a.scrollY > maxS {
-				a.scrollY = maxS
-			}
+			return
+		}
+		if a.maxChatScroll() > 0 {
+			a.scrollChatBy(delta)
 			a.dirty = true
 		}
 		return
@@ -468,6 +493,35 @@ func (a *linGUIApp) handleButtonPress(ev xEvent) {
 
 	// Main window clicks
 	if ev.Button == 1 {
+		// Interactive chat scrollbar (arrows, thumb drag, track page jump)
+		if a.maxChatScroll() > 0 {
+			if a.scrollUpRC.contains(ev.X, ev.Y) {
+				a.scrollChatBy(-a.st.scale(96))
+				a.dirty = true
+				return
+			}
+			if a.scrollDownRC.contains(ev.X, ev.Y) {
+				a.scrollChatBy(a.st.scale(96))
+				a.dirty = true
+				return
+			}
+			if a.scrollThumbRC.contains(ev.X, ev.Y) {
+				a.scrollDragging = true
+				a.scrollDragOffY = ev.Y - a.scrollThumbRC.T
+				a.dirty = true
+				return
+			}
+			if a.scrollTrackRC.contains(ev.X, ev.Y) {
+				page := maxInt(a.stageRect.H()*85/100, a.st.scale(120))
+				if ev.Y < a.scrollThumbRC.T {
+					a.scrollChatBy(-page)
+				} else {
+					a.scrollChatBy(page)
+				}
+				a.dirty = true
+				return
+			}
+		}
 		if a.inputEdit.rc.contains(ev.X, ev.Y) {
 			a.inputEdit.clickAt(a.fonts.body, ev.X, ev.Y)
 			a.caretOn = true
@@ -519,6 +573,34 @@ func (a *linGUIApp) handleKeyPress(ev xEvent) {
 	if ev.Keysym == xkF11 && a.modal == nil {
 		a.toggleFocusMode()
 		return
+	}
+
+	// Chat history keyboard scrolling (works even while input box is focused!)
+	if a.modal == nil && a.popup == nil {
+		switch ev.Keysym {
+		case xkPageUp:
+			page := maxInt(a.stageRect.H()*85/100, a.st.scale(120))
+			a.scrollChatBy(-page)
+			a.dirty = true
+			return
+		case xkPageDown:
+			page := maxInt(a.stageRect.H()*85/100, a.st.scale(120))
+			a.scrollChatBy(page)
+			a.dirty = true
+			return
+		case xkHome:
+			if ctrl {
+				a.scrollY = 0
+				a.dirty = true
+				return
+			}
+		case xkEnd:
+			if ctrl {
+				a.scrollY = a.maxChatScroll()
+				a.dirty = true
+				return
+			}
+		}
 	}
 
 	// Global shortcuts when no modal is open
@@ -694,9 +776,12 @@ func (a *linGUIApp) paintNormalLayout(img *image.RGBA, cr linRect, s func(int) i
 			sideW = cr.W() * 40 / 100
 		}
 		sideRC := linRect{0, 0, sideW, cr.H()}
+		a.sideRect = sideRC
 		lFillRect(img, sideRC, lColSide)
 		lDrawVLine(img, sideW-1, 0, cr.H(), lColLine)
 		a.paintSidebar(img, sideRC, s)
+	} else {
+		a.sideRect = linRect{}
 	}
 
 	mainX := sideW
@@ -802,9 +887,18 @@ func (a *linGUIApp) paintSidebar(img *image.RGBA, rc linRect, s func(int) int) {
 	maxListY := rc.B - bottomReserve
 	indices := a.st.filterSessions("")
 	if len(indices) == 0 {
+		a.sideScroll = 0
 		lDrawStr(img, a.fonts.small, lColDim, T("No sessions yet"), linRect{pad + s(6), y, rc.R - pad, y + s(24)}, alignLeft, true)
 	} else {
-		for _, idx := range indices {
+		visSlots := maxInt(1, (maxListY-y)/s(31))
+		maxSideScroll := maxInt(0, len(indices)-visSlots)
+		if a.sideScroll > maxSideScroll {
+			a.sideScroll = maxSideScroll
+		}
+		if a.sideScroll < 0 {
+			a.sideScroll = 0
+		}
+		for _, idx := range indices[a.sideScroll:] {
 			if y+s(29) > maxListY {
 				break
 			}
@@ -1125,17 +1219,87 @@ func (a *linGUIApp) paintChat(img *image.RGBA, rc linRect, cur *uiSession, s fun
 		y += s(30) + s(14)
 	}
 
-	// Scrollbar
+	// Interactive scrollbar (arrows + track + draggable thumb)
 	if maxScroll > 0 {
-		barW := s(6)
-		trackH := rc.H() - s(16)
-		thumbH := trackH * rc.H() / a.contentH
-		if thumbH < s(28) {
-			thumbH = s(28)
+		barW := maxInt(s(14), 12)
+		arrowH := maxInt(s(18), 16)
+		bx := rc.R - barW - s(3)
+		a.scrollUpRC = linRect{bx, rc.T + s(4), bx + barW, rc.T + s(4) + arrowH}
+		a.scrollDownRC = linRect{bx, rc.B - s(4) - arrowH, bx + barW, rc.B - s(4)}
+		a.scrollTrackRC = linRect{bx, a.scrollUpRC.B + 2, bx + barW, a.scrollDownRC.T - 2}
+
+		trackBg := lRGB(18, 17, 26)
+		lDrawRoundBox(img, linRect{bx, a.scrollUpRC.T, bx + barW, a.scrollDownRC.B}, s(5), trackBg, lColLine)
+		lDrawStr(img, a.fonts.small, lColDim, "▲", a.scrollUpRC, alignCenter, false)
+		lDrawStr(img, a.fonts.small, lColDim, "▼", a.scrollDownRC, alignCenter, false)
+
+		trackH := a.scrollTrackRC.H()
+		if trackH > 12 {
+			thumbH := trackH * rc.H() / a.contentH
+			if thumbH < s(30) {
+				thumbH = s(30)
+			}
+			if thumbH > trackH {
+				thumbH = trackH
+			}
+			thumbY := a.scrollTrackRC.T
+			if trackH > thumbH {
+				thumbY += (trackH - thumbH) * a.scrollY / maxScroll
+			}
+			a.scrollThumbRC = linRect{bx + 2, thumbY, bx + barW - 2, thumbY + thumbH}
+			thumbCol := lColLineInput
+			if a.scrollDragging {
+				thumbCol = lColPurpleHi
+			} else if a.scrollHover {
+				thumbCol = lColPurple
+			}
+			lDrawRoundBox(img, a.scrollThumbRC, (barW-4)/2, thumbCol, lColNone)
 		}
-		thumbY := rc.T + s(8) + (trackH-thumbH)*a.scrollY/maxScroll
-		lDrawRoundBox(img, linRect{rc.R - barW - s(4), thumbY, rc.R - s(4), thumbY + thumbH}, barW/2, lColLineInput, lColNone)
+	} else {
+		a.scrollUpRC = linRect{}
+		a.scrollDownRC = linRect{}
+		a.scrollTrackRC = linRect{}
+		a.scrollThumbRC = linRect{}
 	}
+}
+
+func (a *linGUIApp) maxChatScroll() int {
+	if a.stageRect.H() <= 0 || a.contentH <= a.stageRect.H() {
+		return 0
+	}
+	return a.contentH - a.stageRect.H()
+}
+
+func (a *linGUIApp) scrollChatBy(delta int) {
+	maxS := a.maxChatScroll()
+	a.scrollY += delta
+	if a.scrollY < 0 {
+		a.scrollY = 0
+	}
+	if a.scrollY > maxS {
+		a.scrollY = maxS
+	}
+}
+
+func (a *linGUIApp) dragScrollbarTo(mouseY int) {
+	maxS := a.maxChatScroll()
+	if maxS <= 0 {
+		return
+	}
+	trackH := a.scrollTrackRC.H()
+	thumbH := a.scrollThumbRC.H()
+	span := trackH - thumbH
+	if span <= 0 {
+		return
+	}
+	pos := mouseY - a.scrollDragOffY - a.scrollTrackRC.T
+	if pos < 0 {
+		pos = 0
+	}
+	if pos > span {
+		pos = span
+	}
+	a.scrollY = pos * maxS / span
 }
 
 func (a *linGUIApp) paintInputBar(img *image.RGBA, rc linRect, s func(int) int) {

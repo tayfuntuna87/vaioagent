@@ -1734,10 +1734,32 @@ func (a *guiApp) handleShortcut(vk uintptr) bool {
 		a.toggleFocusMode()
 		return true
 	}
+	if int(vk) == 0x21 { // VK_PRIOR (PageUp)
+		page := a.stageRect.h() * 85 / 100
+		if page < int32(a.st.scale(120)) {
+			page = int32(a.st.scale(120))
+		}
+		a.scrollChatBy(-page)
+		return true
+	}
+	if int(vk) == 0x22 { // VK_NEXT (PageDown)
+		page := a.stageRect.h() * 85 / 100
+		if page < int32(a.st.scale(120)) {
+			page = int32(a.st.scale(120))
+		}
+		a.scrollChatBy(page)
+		return true
+	}
 	if !keyDown(vkControl) {
 		return false
 	}
 	switch int(vk) {
+	case 0x24: // VK_HOME (Ctrl+Home -> top of chat)
+		a.scrollChatBy(-a.scrollY)
+		return true
+	case 0x23: // VK_END (Ctrl+End -> bottom of chat)
+		a.scrollChatBy(a.contentH)
+		return true
 	case vkN:
 		a.handleAction("fresh", 0)
 		return true
