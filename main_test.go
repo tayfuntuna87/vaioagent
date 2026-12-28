@@ -54,7 +54,7 @@ func TestAgent(t *testing.T) {
 	}))
 	defer server.Close()
 	client = server.Client()
-	c := config{"test", server.URL, "model"}
+	c := config{Key: "test", URL: server.URL, Model: "model"}
 	h, e := turn(c, nil)
 	if e != nil || len(h) != 5 {
 		t.Fatal(e, h)
@@ -114,7 +114,7 @@ func TestCompleteOmitsEmptyTools(t *testing.T) {
 	}))
 	defer srv.Close()
 	client = srv.Client()
-	_, err := complete(config{"test", srv.URL, "model"}, []message{{Role: "user", Content: "hi"}})
+	_, err := complete(config{Key: "test", URL: srv.URL, Model: "model"}, []message{{Role: "user", Content: "hi"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestTurnStepLimitGracefulSummary(t *testing.T) {
 	}))
 	defer srv.Close()
 	client = srv.Client()
-	h, err := turnWithLimit(config{"test", srv.URL, "model"}, []message{{Role: "user", Content: "incele"}}, 1, nil)
+	h, err := turnWithLimit(config{Key: "test", URL: srv.URL, Model: "model"}, []message{{Role: "user", Content: "incele"}}, 1, nil)
 	if err != nil {
 		t.Fatalf("expected graceful summary instead of error, got: %v", err)
 	}

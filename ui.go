@@ -145,7 +145,7 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 		switch x.Action {
 		case "status":
 			cwd, _ := os.Getwd()
-			answer(map[string]any{"ready": c.Key != "", "cwd": cwd, "model": c.Model, "version": appVersion, "max_steps": prefs.MaxSteps})
+			answer(map[string]any{"ready": c.Key != "", "gemini_ready": c.GeminiKey != "", "cwd": cwd, "model": c.Model, "version": appVersion, "max_steps": prefs.MaxSteps})
 		case "prefs":
 			answer(prefs)
 		case "save_prefs":
@@ -195,6 +195,32 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 			}
 			c.Key = k
 			answer(map[string]bool{"ready": k != ""})
+		case "gemini_key":
+			k := strings.TrimSpace(x.Key)
+			if k != "" && (len(k) > 4096 || strings.IndexFunc(k, func(r rune) bool { return r < 33 || r > 126 }) >= 0) {
+				http.Error(w, "Invalid API key format.", 400)
+				return
+			}
+			if e := storeGeminiKey(k); e != nil {
+				http.Error(w, "Could not save Gemini key.", 500)
+				return
+			}
+			c.GeminiKey = k
+			answer(map[string]bool{"gemini_ready": k != ""})
+		case "gemini_models":
+			list, err := fetchGeminiModels(c.GeminiKey)
+			if err != nil {
+				http.Error(w, "Gemini models error: "+err.Error(), 502)
+				return
+			}
+			answer(map[string]any{"models": list})
+		case "free_models":
+			list, err := fetchOpenCodeFreeModels()
+			if err != nil {
+				http.Error(w, "Free models error: "+err.Error(), 502)
+				return
+			}
+			answer(map[string]any{"models": list})
 		case "clear":
 			delete(histories, x.Session)
 			persistDisk()
@@ -222,12 +248,20 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 				}()
 			}
 		case "chat":
-			if c.Key == "" || x.Session == "" || len(x.Session) > 80 || strings.TrimSpace(x.Text) == "" {
-				http.Error(w, "Key or message missing.", 400)
+			if x.Session == "" || len(x.Session) > 80 || strings.TrimSpace(x.Text) == "" {
+				http.Error(w, "Message missing.", 400)
 				return
 			}
 			if x.Model != "" {
 				c.Model = x.Model
+			}
+			if isGeminiModel(c.Model) && c.GeminiKey == "" {
+				http.Error(w, "Gemini API key missing.", 400)
+				return
+			}
+			if !isGeminiModel(c.Model) && !isFreeOpenCodeModel(c.Model) && c.Key == "" {
+				http.Error(w, "Key or message missing.", 400)
+				return
 			}
 			maxSteps := prefs.MaxSteps
 			if x.MaxSteps >= 10 && x.MaxSteps <= 200 {

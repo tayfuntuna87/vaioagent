@@ -56,7 +56,9 @@ const I18N={
   upToDate:'You are up to date!',updateAvailable:'New version available!',
   currentVersion:'Current version',latestVersion:'Latest version',
   downloadInstall:'Download & Install',openDownloadPage:'Open Download Page',
-  downloadingUpdate:'Downloading update…',updateDemo:'Run via vaio_agent to check for updates.'
+  downloadingUpdate:'Downloading update…',updateDemo:'Run via vaio_agent to check for updates.',
+  geminiKeyTitle:'Gemini API Key (Google AI Studio)',fetchGemini:'Fetch Gemini models',fetchFree:'Fetch Free Models',
+  geminiKeySaved:'Gemini key saved',geminiKeyRemoved:'Gemini key removed'
  },
  zh:{
   closePanel:'关闭侧边栏',newSession:'新建会话',search:'搜索',agents:'智能体',tools:'工具',scheduler:'计划任务',files:'文件',
@@ -414,7 +416,9 @@ const I18N={
   upToDate:'Güncelsiniz!',updateAvailable:'Yeni sürüm mevcut!',
   currentVersion:'Mevcut sürüm',latestVersion:'En son sürüm',
   downloadInstall:'İndir ve Kur',openDownloadPage:'İndirme Sayfasını Aç',
-  downloadingUpdate:'Güncelleme indiriliyor…',updateDemo:'Güncellemeleri kontrol etmek için vaio_agent ile çalıştır.'
+  downloadingUpdate:'Güncelleme indiriliyor…',updateDemo:'Güncellemeleri kontrol etmek için vaio_agent ile çalıştır.',
+  geminiKeyTitle:'Gemini API Anahtarı (Google AI Studio)',fetchGemini:'Gemini modellerini çek',fetchFree:'Ücretsiz modelleri çek',
+  geminiKeySaved:'Gemini anahtarı kaydedildi',geminiKeyRemoved:'Gemini anahtarı kaldırıldı'
  }
 }
 const langKey='vaio.lang'
@@ -424,7 +428,20 @@ const t=k=>I18N[lang][k]??I18N.en[k]??k
 const langMeta=()=>LANGS.find(l=>l.code===lang)||LANGS[0]
 const langOptions=()=>LANGS.map(l=>'<option value="'+l.code+'"'+(l.code===lang?' selected':'')+'>'+l.name+'</option>').join('')
 
-let ready=false,working=false,cwd='',currentPanel='',modelIDs=['kimi-k3','deepseek-v4.1-flash','glm-5.3','qwen3.8-max']
+let ready=false,geminiReady=false,working=false,cwd='',currentPanel='',modelIDs=['kimi-k3','deepseek-v4.1-flash','glm-5.3','qwen3.8-max']
+const isGemini=id=>String(id||'').toLowerCase().startsWith('gemini-')
+const isFreeModel=id=>{const l=String(id||'').toLowerCase();return l.endsWith('-free')||l==='big-pickle'}
+function mergeModelList(list){
+ if(!Array.isArray(list))return 0
+ let added=0
+ for(const m of list){
+  if(!m||!m.id)continue
+  const idx=modelIDs.findIndex(x=>x.toLowerCase()===m.id.toLowerCase())
+  if(idx>=0){if(m.name)models[idx]=m.name}
+  else{models.push(m.name||m.id);modelIDs.push(m.id);added++}
+ }
+ return added
+}
 const $=id=>document.getElementById(id),esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),q=$('q'),d=$('d'),key='vaio.ui.v1'
 function inlineMd(s){
  return esc(s)
@@ -628,7 +645,7 @@ function panel(id){
  let x=''
  switch(id){
  case 'search':x='<input autofocus placeholder="'+esc(t('searchPlaceholder'))+'" oninput="document.getElementById(\'results\').innerHTML=recent(this.value)"><div id=results>'+recent()+'</div>';break
- case 'model':{const list=models;x=list.map((n,i)=>item(n,(s.model===i?'✓ '+t('selected')+' · ':'')+modelIDs[i],'s.model='+i+';done()')).join('')+'<div class=row style="margin-top:12px"><input id=customModel style="margin:0" placeholder="Custom model ID…"><button class=primary onclick="useCustomModel()">Use</button></div>';break}
+ case 'model':{const list=models;x=(live?'<div class=row style="margin-bottom:10px">'+(geminiReady?'<button class=border onclick="loadGeminiModels(false)">↻ '+esc(t('fetchGemini'))+'</button>':'')+'<button class=border onclick="loadFreeModels(false)">↻ '+esc(t('fetchFree'))+'</button></div>':'')+list.map((n,i)=>item(n,(s.model===i?'✓ '+t('selected')+' · ':'')+modelIDs[i],'s.model='+i+';badge();done()')).join('')+'<div class=row style="margin-top:12px"><input id=customModel style="margin:0" placeholder="Custom model ID…"><button class=primary onclick="useCustomModel()">Use</button></div>';break}
  case 'agents':{const list=t('agentNames'),descs=t('agentDescs');x=list.map((n,i)=>item(n,(s.agent===i?'✓ '+t('selected')+' · ':'')+descs[i],'s.agent='+i+';done()')).join('');break}
  case 'tools':x=tools.map((n,i)=>item(n,(state.disabled.includes(i)?t('off'):t('on'))+' · '+t('toolDescs')[i],'state.disabled=state.disabled.includes('+i+')?state.disabled.filter(n=>n!=='+i+'):state.disabled.concat('+i+');persist();panel("tools")')).join('');break
  case 'scheduler':x='<small>'+esc(t('schedulerNote'))+'</small><input id=job placeholder="'+esc(t('jobPlaceholder'))+'"><input type=time id=hour value="09:00"><button class=primary onclick="addJob()">'+esc(t('addPlan'))+'</button>'+state.jobs.map((j,i)=>'<div class=row>'+item(j.v,t('daily')+' · '+j.time+' · '+t('openDraft'),'fill(state.jobs['+i+'].v)')+'<button title="'+esc(t('delete'))+'" onclick="state.jobs.splice('+i+',1);persist();panel(\'scheduler\')">@Trash2</button></div>').join('');break
@@ -652,13 +669,46 @@ d.onclick=e=>{if(e.target===d&&e.clientX<d.getBoundingClientRect().left||e.targe
 
 function providerBox(){
  return '<div class=providerbox><strong>OpenCode Go</strong><small id=keyInfo>'+(live?(ready?t('keyDefined'):t('keyMissing')):t('keyDemo'))+'</small><label for=apiKey>'+esc(t('apiKey'))+'</label><input id=apiKey type=password autocomplete=off spellcheck=false maxlength=4096 placeholder="••••••••••••••••" '+(!live?'disabled':'')+'><div class=row><button class=primary id=store '+(!live?'disabled':'')+' onclick="changeKey(false)">'+esc(t('saveKey'))+'</button>'+(live&&ready?'<button onclick="changeKey(true)">'+esc(t('remove'))+'</button>':'')+'</div><small>'+(live?t('keyStorageNote'):t('demoNoKey'))+'</small></div>'
+ +'<div class=providerbox><strong>'+esc(t('geminiKeyTitle'))+'</strong><small id=gemKeyInfo>'+(live?(geminiReady?t('keyDefined'):t('keyMissing')):t('keyDemo'))+'</small><label for=gemApiKey>Gemini API Key</label><input id=gemApiKey type=password autocomplete=off spellcheck=false maxlength=4096 placeholder="AIza…" '+(!live?'disabled':'')+'><div class=row><button class=primary '+(!live?'disabled':'')+' onclick="changeGeminiKey(false)">'+esc(t('saveKey'))+'</button>'+(live&&geminiReady?'<button onclick="changeGeminiKey(true)">'+esc(t('remove'))+'</button><button class=border onclick="loadGeminiModels(false)">↻ '+esc(t('fetchGemini'))+'</button>':'')+'</div></div>'
+}
+async function changeGeminiKey(remove){
+ let field=$('gemApiKey'),value=field.value.trim()
+ if(!remove&&!value){$('gemKeyInfo').textContent=t('enterKeyFirst');return}
+ field.value=''
+ try{
+  geminiReady=(await api({action:'gemini_key',key:remove?'':value})).gemini_ready
+  badge()
+  toast(remove?t('geminiKeyRemoved'):t('geminiKeySaved'))
+  if(geminiReady)await loadGeminiModels(false)
+  if(currentPanel==='settings')panel('settings')
+ }catch(e){toast(e.message)}
+}
+async function loadGeminiModels(silent){
+ try{
+  const r=await api({action:'gemini_models'})
+  if(r&&Array.isArray(r.models)){mergeModelList(r.models);if(!silent)toast('Gemini: '+r.models.length+' models');if(currentPanel==='model')panel('model')}
+ }catch(e){if(!silent)toast(e.message)}
+}
+async function loadFreeModels(silent){
+ try{
+  const r=await api({action:'free_models'})
+  if(r&&Array.isArray(r.models)){mergeModelList(r.models);if(!silent)toast('Free: '+r.models.length+' models');if(currentPanel==='model')panel('model')}
+ }catch(e){if(!silent)toast(e.message)}
 }
 async function api(data){
  let r=await fetch('/agent',{method:'POST',headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json'},body:JSON.stringify(data)})
  if(!r.ok)throw Error(await r.text())
  return r.json()
 }
-function badge(){document.querySelector('.provider small').textContent=ready?t('ready'):t('keyRequired');document.querySelector('.dot').style.background=ready?'#76efad':'#edbd72'}
+function badge(){
+ const curId=(s&&modelIDs[s.model])||''
+ const isG=isGemini(curId),isF=!isG&&isFreeModel(curId)
+ const ok=isG?geminiReady:(isF?true:ready)
+ const lbl=isG?'Gemini':(isF?'OpenCode Free':'OpenCode Go')
+ const sp=document.querySelector('.provider span');if(sp)sp.textContent=lbl
+ document.querySelector('.provider small').textContent=ok?t('ready'):t('keyRequired')
+ document.querySelector('.dot').style.background=ok?'#76efad':'#edbd72'
+}
 async function runUpdateCheck(){
  const box=$('updBox');if(!box)return
  try{
@@ -696,7 +746,9 @@ async function changeKey(remove){
  try{ready=(await api({action:'key',key:remove?'':value})).ready;badge();d.close();toast(remove?t('keyRemoved'):t('keySaved'));q.focus()}catch(e){toast(e.message)}
 }
 async function executeTask(v){
- if(!ready)return panel('settings')
+ const curId=modelIDs[s.model]||''
+ const provOk=isGemini(curId)?geminiReady:(isFreeModel(curId)?true:ready)
+ if(!provOk)return panel('settings')
  if(working)return toast(t('busy'))
  working=true
  const target=s
@@ -722,7 +774,9 @@ async function init(){
  if(live){
  document.title='Vaio Agent'
  $('btnAttach').hidden=true
- try{const info=await api({action:'status'});cwd=info.cwd;ready=info.ready;badge()
+ try{const info=await api({action:'status'});cwd=info.cwd;ready=info.ready;geminiReady=!!info.gemini_ready;badge()
+ if(geminiReady)loadGeminiModels(true)
+ loadFreeModels(true)
  if(info.max_steps)state.maxSteps=info.max_steps
  if(!modelIDs.includes(info.model)){models.push(info.model);modelIDs.push(info.model)}
  hydrating=true
@@ -748,7 +802,7 @@ async function init(){
   }else state.items[0].model=modelIDs.indexOf(info.model)
  }catch{state.items[0].model=modelIDs.indexOf(info.model)}
  hydrating=false
- draw();if(!ready)panel('settings')
+ draw();badge();if(!ready&&!geminiReady)panel('settings')
  }catch(e){toast(t('connFailed'))}
  }else draw()
 }

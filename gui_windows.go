@@ -140,6 +140,10 @@ func runGUI(c config) bool {
 	st := newUIState(cwd, c.Model, prefs)
 	loadSessions(sp, st)
 	st.Ready = c.Key != ""
+	st.GeminiReady = c.GeminiKey != ""
+	if st.GeminiReady {
+		st.mergeGeminiModels(defaultGeminiModels)
+	}
 	if cur := st.current(); cur != nil && cur.Model < len(st.ModelIDs) {
 		c.Model = st.ModelIDs[cur.Model]
 	}
@@ -213,7 +217,19 @@ func runGUI(c config) bool {
 	procShowWindow.Call(hwnd, swShow)
 	procUpdateWindow.Call(hwnd)
 
-	if !st.Ready {
+	if st.GeminiReady {
+		go func(k string) {
+			if list, err := fetchGeminiModels(k); err == nil && len(list) > 0 {
+				st.mergeGeminiModels(list)
+			}
+		}(c.GeminiKey)
+	}
+	go func() {
+		if list, err := fetchOpenCodeFreeModels(); err == nil && len(list) > 0 {
+			st.mergeGeminiModels(list)
+		}
+	}()
+	if !st.anyProviderReady() {
 		app.showToast(T("Enter your OpenCode Go API key to get started."))
 		app.openSettingsDialog()
 	}
@@ -763,18 +779,19 @@ func (a *guiApp) paintTabs(hdc uintptr, rc winRect, s func(int) int32) {
 
 	statusText := T("Key required")
 	dotCol := colAmber
-	if a.st.Ready {
+	if a.st.activeProviderReady() {
 		statusText = T("Ready")
 		dotCol = colGreen
 	}
-	statusW := measureStrWidth(hdc, a.fSmall, "OpenCode Go · "+statusText) + s(28)
+	provLbl := a.st.activeProviderName() + " · " + statusText
+	statusW := measureStrWidth(hdc, a.fSmall, provLbl) + s(28)
 	statusRC := winRect{langRC.Left - statusW - s(8), rc.Top + s(6), langRC.Left - s(8), rc.Bottom - s(6)}
 	if statusRC.Left > x+s(90) {
 		if a.isHover(len(a.hits)) {
 			drawRoundBox(hdc, statusRC, s(6), colHover, 0xFFFFFFFF)
 		}
 		drawDot(hdc, statusRC.Left+s(10), (statusRC.Top+statusRC.Bottom)/2, s(4), dotCol)
-		drawStr(hdc, a.fSmall, colDim, "OpenCode Go · "+statusText, winRect{statusRC.Left + s(20), statusRC.Top, statusRC.Right - s(4), statusRC.Bottom}, dtLeft|dtVCenter|dtSingleLine)
+		drawStr(hdc, a.fSmall, colDim, provLbl, winRect{statusRC.Left + s(20), statusRC.Top, statusRC.Right - s(4), statusRC.Bottom}, dtLeft|dtVCenter|dtSingleLine)
 		a.addHit(statusRC, "settings", 0, idcHand)
 	}
 
@@ -1427,7 +1444,7 @@ func (a *guiApp) submitInput() {
 		return
 	}
 
-	if !a.st.Ready {
+	if !a.st.activeProviderReady() {
 		a.openSettingsDialog()
 		return
 	}
