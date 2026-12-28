@@ -39,6 +39,20 @@ public final class AgentEngine {
         return VaioState.OPENCODE_FREE_BASE;
     }
 
+    private static boolean isDiscontinuedGeminiModel(String id, String displayName, String description) {
+        String low = id.toLowerCase();
+        String[] legacy = {"gemini-1.0", "gemini-1.5", "gemini-2.0", "gemini-pro", "gemini-ultra", "gemini-exp-"};
+        for (String p : legacy) {
+            if (low.startsWith(p)) return true;
+        }
+        String meta = ((displayName != null ? displayName : "") + " " + (description != null ? description : "")).toLowerCase();
+        String[] markers = {"deprecated", "discontinued", "shut down", "shutdown", "retired", "no longer available", "end of life"};
+        for (String mk : markers) {
+            if (meta.contains(mk)) return true;
+        }
+        return false;
+    }
+
     public static List<String[]> fetchGeminiModels(String geminiKey) throws Exception {
         if (geminiKey == null || geminiKey.trim().isEmpty()) {
             throw new Exception("Gemini API key missing");
@@ -61,6 +75,9 @@ public final class AgentEngine {
                 String id = m.optString("name", "").replaceFirst("^models/", "").trim();
                 String low = id.toLowerCase();
                 if (!low.startsWith("gemini-")) continue;
+                String displayName = m.optString("displayName", id).trim();
+                String desc = m.optString("description", "");
+                if (isDiscontinuedGeminiModel(id, displayName, desc)) continue;
                 if (low.contains("embedding") || low.contains("imagen") || low.contains("veo")
                     || low.contains("tts") || low.contains("audio") || low.contains("aqa")
                     || low.contains("robotics")) continue;
@@ -72,9 +89,8 @@ public final class AgentEngine {
                     }
                 }
                 if (!gen) continue;
-                String name = m.optString("displayName", id).trim();
-                if (name.isEmpty()) name = id;
-                out.add(new String[]{id, name});
+                if (displayName.isEmpty()) displayName = id;
+                out.add(new String[]{id, displayName});
             }
         }
         Collections.sort(out, (a, b) -> b[0].compareTo(a[0]));
@@ -270,24 +286,36 @@ public final class AgentEngine {
 
         byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
         URL url = new URL(endpoint);
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setRequestMethod("POST");
-        conn.setConnectTimeout(25000);
-        conn.setReadTimeout(120000);
-        conn.setInstanceFollowRedirects(false);
-        conn.setDoOutput(true);
-        conn.setRequestProperty("User-Agent", "vaio-agent/1.0");
-        if (!useGemini) {
-            conn.setRequestProperty("x-opencode-session", "vaio-" + sessionId);
-        }
-        conn.setRequestProperty("Authorization", "Bearer " + authKey);
-        conn.setRequestProperty("Content-Type", "application/json");
+        HttpURLConnection conn = null;
+        int code = 0;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (attempt > 0) {
+                try { Thread.sleep(attempt * 1500L); } catch (InterruptedException ignored) {}
+            }
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(25000);
+            conn.setReadTimeout(120000);
+            conn.setInstanceFollowRedirects(false);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("User-Agent", "vaio-agent/1.0");
+            if (!useGemini) {
+                conn.setRequestProperty("x-opencode-session", "vaio-" + sessionId);
+            }
+            conn.setRequestProperty("Authorization", "Bearer " + authKey);
+            conn.setRequestProperty("Content-Type", "application/json");
 
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(body);
-        }
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body);
+            }
 
-        int code = conn.getResponseCode();
+            code = conn.getResponseCode();
+            if (code == 503 && attempt < 2) {
+                try { conn.disconnect(); } catch (Exception ignored) {}
+                continue;
+            }
+            break;
+        }
         if (code != 200) {
             String reason;
             switch (code) {
@@ -297,6 +325,7 @@ public final class AgentEngine {
                 case 429: reason = "rate limit reached"; break;
                 case 400: reason = "check model and request format"; break;
                 case 404: reason = "endpoint or model not found"; break;
+                case 503: reason = "server temporarily overloaded (try another model)"; break;
                 default:  reason = "request failed"; break;
             }
             String detail = "";
@@ -304,13 +333,8 @@ public final class AgentEngine {
                 InputStream es = conn.getErrorStream();
                 if (es != null) {
                     String errRaw = readAll(es, 4096);
-                    JSONObject eo = new JSONObject(errRaw);
-                    JSONObject inner = eo.optJSONObject("error");
-                    String msg = inner != null ? inner.optString("message", "") : eo.optString("message", "");
-                    if (!msg.isEmpty()) {
-                        if (msg.length() > 140) msg = msg.substring(0, 140) + "…";
-                        detail = " (" + msg + ")";
-                    }
+                    String extracted = extractErrorDetail(errRaw);
+                    if (!extracted.isEmpty()) detail = " (" + extracted + ")";
                 }
             } catch (Exception ignored) {}
             throw new Exception("HTTP " + code + " • " + reason + detail);
@@ -393,6 +417,37 @@ public final class AgentEngine {
         } catch (Exception e) {
             return "Tool error: " + e.getMessage();
         }
+    }
+
+    private static String extractErrorDetail(String raw) {
+        if (raw == null) return "";
+        String t = raw.trim();
+        if (t.isEmpty()) return "";
+        try {
+            if (t.startsWith("[")) {
+                JSONArray arr = new JSONArray(t);
+                if (arr.length() > 0) {
+                    JSONObject eo = arr.optJSONObject(0);
+                    if (eo != null) {
+                        JSONObject inner = eo.optJSONObject("error");
+                        String msg = inner != null ? inner.optString("message", "") : eo.optString("message", "");
+                        if (!msg.isEmpty()) return trimMsg(msg);
+                    }
+                }
+            } else if (t.startsWith("{")) {
+                JSONObject eo = new JSONObject(t);
+                JSONObject inner = eo.optJSONObject("error");
+                String msg = inner != null ? inner.optString("message", "") : eo.optString("message", "");
+                if (!msg.isEmpty()) return trimMsg(msg);
+            }
+        } catch (Exception ignored) {}
+        if (!t.startsWith("<")) return trimMsg(t);
+        return "";
+    }
+
+    private static String trimMsg(String s) {
+        s = s.replaceAll("\\s+", " ").trim();
+        return s.length() > 160 ? s.substring(0, 160) + "…" : s;
     }
 
     private static String limitOutput(String s) {

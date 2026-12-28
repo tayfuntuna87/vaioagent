@@ -704,7 +704,8 @@ public final class MainActivity extends Activity {
             vName.setTypeface(Typeface.DEFAULT_BOLD);
             vName.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13));
             TextView sub = new TextView(this);
-            sub.setText("  ·  " + I18n.t(m.agent) + "  ·  OpenCode Go");
+            String prov = (m.provider != null && !m.provider.isEmpty()) ? m.provider : state.activeProviderName();
+            sub.setText("  ·  " + I18n.t(m.agent) + "  ·  " + prov);
             sub.setTextColor(UiKit.COL_DIM);
             sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11));
             sub.setSingleLine(true);
@@ -959,6 +960,7 @@ public final class MainActivity extends Activity {
         VaioState.UiMsg msg = new VaioState.UiMsg();
         msg.user = v;
         msg.agent = VaioState.AGENTS[cur.agent];
+        msg.provider = state.activeProviderName();
         msg.reply = I18n.t("Working…");
         cur.log.add(msg);
         final int msgIdx = cur.log.size() - 1;

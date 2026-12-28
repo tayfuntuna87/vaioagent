@@ -17,7 +17,7 @@ import java.util.Set;
 import java.util.UUID;
 
 public final class VaioState {
-    public static final String APP_VERSION = "1.2.0";
+    public static final String APP_VERSION = "1.2.1";
     public static final String API_BASE = "https://opencode.ai/zen/go/v1";
     public static final String GEMINI_OPENAI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai";
     public static final String GEMINI_MODELS_API = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -39,6 +39,7 @@ public final class VaioState {
     public static final class UiMsg {
         public String user = "";
         public String agent = AGENTS[0];
+        public String provider = "";
         public String reply = "";
         public List<String> calls = new ArrayList<>();
         public boolean err = false;
@@ -47,6 +48,7 @@ public final class VaioState {
             JSONObject o = new JSONObject();
             o.put("user", user);
             o.put("agent", agent);
+            if (provider != null && !provider.isEmpty()) o.put("provider", provider);
             o.put("reply", reply);
             o.put("err", err);
             JSONArray ca = new JSONArray();
@@ -59,6 +61,7 @@ public final class VaioState {
             UiMsg m = new UiMsg();
             m.user = o.optString("user", "");
             m.agent = o.optString("agent", AGENTS[0]);
+            m.provider = o.optString("provider", "");
             m.reply = o.optString("reply", "");
             m.err = o.optBoolean("err", false);
             JSONArray ca = o.optJSONArray("calls");
