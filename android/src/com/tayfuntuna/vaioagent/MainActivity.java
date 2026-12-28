@@ -91,7 +91,10 @@ public final class MainActivity extends Activity {
         buildRootUi();
         renderAll();
 
-        if (!state.isReady()) {
+        if (state.isGeminiReady()) fetchGeminiModelsAsync(true);
+        fetchFreeModelsAsync(true);
+
+        if (!state.anyProviderReady()) {
             toast(I18n.t("Enter your OpenCode Go API key to get started."));
             ui.post(this::openSettingsDialog);
         }
@@ -612,12 +615,12 @@ public final class MainActivity extends Activity {
         View dot = new View(this);
         GradientDrawable dd = new GradientDrawable();
         dd.setShape(GradientDrawable.OVAL);
-        dd.setColor(state.isReady() ? UiKit.COL_GREEN : UiKit.COL_AMBER);
+        dd.setColor(state.activeProviderReady() ? UiKit.COL_GREEN : UiKit.COL_AMBER);
         dot.setBackground(dd);
         statusPill.addView(dot, new LinearLayout.LayoutParams(dp(8), dp(8)));
         if (isTablet) {
             TextView stTxt = new TextView(this);
-            stTxt.setText(" OpenCode Go · " + I18n.t(state.isReady() ? "Ready" : "Key required"));
+            stTxt.setText(" " + state.activeProviderName() + " · " + I18n.t(state.activeProviderReady() ? "Ready" : "Key required"));
             stTxt.setTextColor(UiKit.COL_DIM);
             stTxt.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
             statusPill.addView(stTxt);
@@ -940,7 +943,7 @@ public final class MainActivity extends Activity {
             return;
         }
 
-        if (!state.isReady()) {
+        if (!state.activeProviderReady()) {
             openSettingsDialog();
             return;
         }
@@ -966,6 +969,7 @@ public final class MainActivity extends Activity {
         renderAll();
 
         final String apiKey = state.apiKey;
+        final String gemKey = state.geminiApiKey;
         final String modelId = (cur.model >= 0 && cur.model < state.modelIds.size())
             ? state.modelIds.get(cur.model) : "deepseek-v4.1-flash";
         final String sid = cur.sid;
@@ -996,7 +1000,7 @@ public final class MainActivity extends Activity {
 
         pool.execute(() -> {
             AgentEngine.TurnResult res = AgentEngine.runTurn(
-                apiKey, modelId, sid, cwd, reqHist, maxSteps, disCopy,
+                apiKey, gemKey, modelId, sid, cwd, reqHist, maxSteps, disCopy,
                 (step, max, toolName) -> ui.post(() -> {
                     if (msgIdx < cur.log.size()) {
                         cur.log.get(msgIdx).reply = I18n.t("Working…") + "  [" + step + "/" + max + "] " + toolName;
@@ -1101,6 +1105,26 @@ public final class MainActivity extends Activity {
         if (state.isReady()) keyRow.addView(delKeyBtn);
         box.addView(keyRow, lpMatch(0, 12));
 
+        // Gemini API Key
+        box.addView(sectionLabel(I18n.t("Gemini API Key (Google AI Studio)")));
+        EditText edGemKey = UiKit.makeInput(this, state.isGeminiReady() ? "•••••••• (saved)" : "AIza…", "", sp(13));
+        edGemKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.addView(edGemKey, lpMatch(0, 6));
+
+        LinearLayout gemRow = new LinearLayout(this);
+        gemRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView saveGemBtn = UiKit.makeButton(this, I18n.t("Save key"), true, sp(12), 10, 7);
+        TextView delGemBtn = UiKit.makeButton(this, I18n.t("Remove"), false, sp(12), 8, 7);
+        TextView fetchGemBtn = UiKit.makeButton(this, "↻ " + I18n.t("Fetch Gemini models"), false, sp(11.5f), 8, 7);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        glp.setMarginEnd(dp(6));
+        gemRow.addView(saveGemBtn, glp);
+        if (state.isGeminiReady()) {
+            gemRow.addView(delGemBtn, glp);
+            gemRow.addView(fetchGemBtn);
+        }
+        box.addView(gemRow, lpMatch(0, 12));
+
         // Model ID
         VaioState.Session cur = state.current();
         String curMod = (cur.model >= 0 && cur.model < state.modelIds.size()) ? state.modelIds.get(cur.model) : "deepseek-v4.1-flash";
@@ -1169,6 +1193,24 @@ public final class MainActivity extends Activity {
             dlg.dismiss();
             renderAll();
         });
+        saveGemBtn.setOnClickListener(v -> {
+            String k = edGemKey.getText().toString().trim();
+            if (k.isEmpty()) return;
+            state.saveGeminiKey(k);
+            state.addDefaultGeminiModels();
+            edGemKey.setText("");
+            toast(I18n.t("Gemini key saved"));
+            fetchGeminiModelsAsync(false);
+            dlg.dismiss();
+            renderAll();
+        });
+        delGemBtn.setOnClickListener(v -> {
+            state.saveGeminiKey("");
+            toast(I18n.t("Gemini key removed"));
+            dlg.dismiss();
+            renderAll();
+        });
+        fetchGemBtn.setOnClickListener(v -> fetchGeminiModelsAsync(false));
         bZm.setOnClickListener(v -> { dlg.dismiss(); adjustZoom(-10, false); openSettingsDialog(); });
         bZr.setOnClickListener(v -> { dlg.dismiss(); adjustZoom(0, true); openSettingsDialog(); });
         bZp.setOnClickListener(v -> { dlg.dismiss(); adjustZoom(10, false); openSettingsDialog(); });
@@ -1178,6 +1220,12 @@ public final class MainActivity extends Activity {
         saveAll.setOnClickListener(v -> {
             String k = edKey.getText().toString().trim();
             if (!k.isEmpty()) state.saveKey(k);
+            String gk = edGemKey.getText().toString().trim();
+            if (!gk.isEmpty()) {
+                state.saveGeminiKey(gk);
+                state.addDefaultGeminiModels();
+                fetchGeminiModelsAsync(false);
+            }
             String m = edModel.getText().toString().trim();
             if (!m.isEmpty()) {
                 int idx = state.ensureModel(m);
@@ -1334,10 +1382,66 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void fetchGeminiModelsAsync(boolean silent) {
+        if (!state.isGeminiReady()) return;
+        if (!silent) toast(I18n.t("Fetching Gemini models…"));
+        final String k = state.geminiApiKey;
+        pool.execute(() -> {
+            try {
+                List<String[]> list = AgentEngine.fetchGeminiModels(k);
+                ui.post(() -> {
+                    state.mergeModels(list);
+                    if (!silent) toast("Gemini: " + list.size() + " models");
+                    renderInputBar();
+                });
+            } catch (Exception e) {
+                if (!silent) ui.post(() -> toast("Gemini: " + e.getMessage()));
+            }
+        });
+    }
+
+    private void fetchFreeModelsAsync(boolean silent) {
+        if (!silent) toast(I18n.t("Working…"));
+        pool.execute(() -> {
+            try {
+                List<String[]> list = AgentEngine.fetchFreeOpenCodeModels();
+                ui.post(() -> {
+                    state.mergeModels(list);
+                    if (!silent) toast("Free: " + list.size() + " models");
+                    renderInputBar();
+                });
+            } catch (Exception e) {
+                if (!silent) ui.post(() -> toast("Free models: " + e.getMessage()));
+            }
+        });
+    }
+
     private void openModelsDialog() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout topBtns = new LinearLayout(this);
+        topBtns.setOrientation(isTinyWidth ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        TextView bFree = UiKit.makeButton(this, "↻ " + I18n.t("Fetch Free Models"), false, sp(11.5f), 8, 6);
+        TextView bGem = UiKit.makeButton(this, "↻ " + I18n.t("Fetch Gemini models"), false, sp(11.5f), 8, 6);
+        if (state.isGeminiReady()) {
+            if (isTinyWidth) {
+                topBtns.addView(bGem, lpMatch(0, 6));
+                topBtns.addView(bFree, lpMatch(0, 0));
+            } else {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.setMarginEnd(dp(6));
+                topBtns.addView(bGem, lp);
+                topBtns.addView(bFree);
+            }
+        } else {
+            topBtns.addView(bFree, lpMatch(0, 0));
+        }
+        box.addView(topBtns, lpMatch(0, 10));
+
         AlertDialog dlg = showCardDialog(I18n.t("Model"), box);
+        bFree.setOnClickListener(v -> { dlg.dismiss(); fetchFreeModelsAsync(false); });
+        bGem.setOnClickListener(v -> { dlg.dismiss(); fetchGeminiModelsAsync(false); });
         VaioState.Session cur = state.current();
         for (int i = 0; i < state.models.size(); i++) {
             final int idx = i;

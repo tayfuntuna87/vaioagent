@@ -17,8 +17,12 @@ import java.util.Set;
 import java.util.UUID;
 
 public final class VaioState {
-    public static final String APP_VERSION = "1.1.3";
+    public static final String APP_VERSION = "1.2.0";
     public static final String API_BASE = "https://opencode.ai/zen/go/v1";
+    public static final String GEMINI_OPENAI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai";
+    public static final String GEMINI_MODELS_API = "https://generativelanguage.googleapis.com/v1beta/models";
+    public static final String OPENCODE_ZEN_MODELS_API = "https://opencode.ai/zen/v1/models";
+    public static final String OPENCODE_FREE_BASE = "https://opencode.ai/inference/openai/v1";
     public static final int DEFAULT_MAX_STEPS = 100;
 
     public static final String[] AGENTS = {"General Assistant", "Code Expert", "Analyst", "Planner"};
@@ -132,6 +136,7 @@ public final class VaioState {
     public final List<Job> jobs = new ArrayList<>();
 
     public String apiKey = "";
+    public String geminiApiKey = "";
     public String memory = "";
     public String cwd;
     public int zoom = 100;
@@ -168,6 +173,71 @@ public final class VaioState {
 
     public boolean isReady() {
         return apiKey != null && !apiKey.trim().isEmpty();
+    }
+
+    public boolean isGeminiReady() {
+        return geminiApiKey != null && !geminiApiKey.trim().isEmpty();
+    }
+
+    public static boolean isGeminiModel(String id) {
+        return id != null && id.trim().toLowerCase().startsWith("gemini-");
+    }
+
+    public String activeModelId() {
+        Session c = current();
+        if (c.model >= 0 && c.model < modelIds.size()) return modelIds.get(c.model);
+        return "";
+    }
+
+    public String activeProviderName() {
+        String id = activeModelId();
+        if (isGeminiModel(id)) return "Gemini";
+        if (AgentEngine.isFreeOpenCodeModel(id)) return "OpenCode Free";
+        return "OpenCode Go";
+    }
+
+    public boolean activeProviderReady() {
+        String id = activeModelId();
+        if (isGeminiModel(id)) return isGeminiReady();
+        if (AgentEngine.isFreeOpenCodeModel(id)) return true;
+        return isReady();
+    }
+
+    public boolean anyProviderReady() {
+        return isReady() || isGeminiReady();
+    }
+
+    public int mergeModels(List<String[]> pairs) {
+        if (pairs == null) return 0;
+        int added = 0;
+        for (String[] p : pairs) {
+            if (p == null || p.length < 2 || p[0] == null || p[0].trim().isEmpty()) continue;
+            String id = p[0].trim();
+            String name = (p[1] == null || p[1].trim().isEmpty()) ? id : p[1].trim();
+            boolean found = false;
+            for (int i = 0; i < modelIds.size(); i++) {
+                if (modelIds.get(i).equalsIgnoreCase(id)) {
+                    models.set(i, name);
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                models.add(name);
+                modelIds.add(id);
+                added++;
+            }
+        }
+        return added;
+    }
+
+    public void addDefaultGeminiModels() {
+        List<String[]> defs = new ArrayList<>();
+        defs.add(new String[]{"gemini-4-hydrogen", "Gemini 4 Hydrogen"});
+        defs.add(new String[]{"gemini-4-neon", "Gemini 4 Neon"});
+        defs.add(new String[]{"gemini-4-carbon", "Gemini 4 Carbon"});
+        defs.add(new String[]{"gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"});
+        mergeModels(defs);
     }
 
     public Session current() {
@@ -327,9 +397,16 @@ public final class VaioState {
         sp().edit().putString("api_key", apiKey).apply();
     }
 
+    public void saveGeminiKey(String k) {
+        geminiApiKey = k == null ? "" : k.trim();
+        sp().edit().putString("gemini_api_key", geminiApiKey).apply();
+    }
+
     public void loadPrefs() {
         SharedPreferences p = sp();
         apiKey = p.getString("api_key", "");
+        geminiApiKey = p.getString("gemini_api_key", "");
+        if (isGeminiReady()) addDefaultGeminiModels();
         zoom = Math.max(75, Math.min(175, p.getInt("zoom", 100)));
         maxSteps = Math.max(10, Math.min(200, p.getInt("max_steps", DEFAULT_MAX_STEPS)));
         sidebarOpen = p.getBoolean("sidebar", true);

@@ -11,13 +11,112 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 public final class AgentEngine {
+    private static final Map<String, String> FREE_ENDPOINTS = new ConcurrentHashMap<>();
+
+    public static boolean isFreeOpenCodeModel(String id) {
+        if (id == null) return false;
+        String l = id.trim().toLowerCase();
+        if (l.isEmpty()) return false;
+        return FREE_ENDPOINTS.containsKey(l) || l.endsWith("-free") || "big-pickle".equals(l);
+    }
+
+    public static String freeModelBaseUrl(String id) {
+        if (id != null) {
+            String u = FREE_ENDPOINTS.get(id.trim().toLowerCase());
+            if (u != null && !u.isEmpty()) return u;
+        }
+        return VaioState.OPENCODE_FREE_BASE;
+    }
+
+    public static List<String[]> fetchGeminiModels(String geminiKey) throws Exception {
+        if (geminiKey == null || geminiKey.trim().isEmpty()) {
+            throw new Exception("Gemini API key missing");
+        }
+        String u = VaioState.GEMINI_MODELS_API + "?key=" + URLEncoder.encode(geminiKey.trim(), "UTF-8") + "&pageSize=100";
+        HttpURLConnection conn = (HttpURLConnection) new URL(u).openConnection();
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(20000);
+        int code = conn.getResponseCode();
+        if (code != 200) throw new Exception("HTTP " + code);
+        String raw = readAll(conn.getInputStream(), 4 * 1024 * 1024);
+        JSONObject root = new JSONObject(raw);
+        JSONArray arr = root.optJSONArray("models");
+        List<String[]> out = new ArrayList<>();
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject m = arr.optJSONObject(i);
+                if (m == null) continue;
+                String id = m.optString("name", "").replaceFirst("^models/", "").trim();
+                String low = id.toLowerCase();
+                if (!low.startsWith("gemini-")) continue;
+                if (low.contains("embedding") || low.contains("imagen") || low.contains("veo")
+                    || low.contains("tts") || low.contains("audio") || low.contains("aqa")
+                    || low.contains("robotics")) continue;
+                JSONArray meths = m.optJSONArray("supportedGenerationMethods");
+                boolean gen = false;
+                if (meths != null) {
+                    for (int j = 0; j < meths.length(); j++) {
+                        if ("generateContent".equals(meths.optString(j))) { gen = true; break; }
+                    }
+                }
+                if (!gen) continue;
+                String name = m.optString("displayName", id).trim();
+                if (name.isEmpty()) name = id;
+                out.add(new String[]{id, name});
+            }
+        }
+        Collections.sort(out, (a, b) -> b[0].compareTo(a[0]));
+        return out;
+    }
+
+    public static List<String[]> fetchFreeOpenCodeModels() throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(VaioState.OPENCODE_ZEN_MODELS_API).openConnection();
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(20000);
+        int code = conn.getResponseCode();
+        if (code != 200) throw new Exception("HTTP " + code);
+        String raw = readAll(conn.getInputStream(), 4 * 1024 * 1024);
+        JSONObject root = new JSONObject(raw);
+        JSONArray arr = root.optJSONArray("data");
+        List<String[]> out = new ArrayList<>();
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject m = arr.optJSONObject(i);
+                if (m == null) continue;
+                String id = m.optString("id", "").trim();
+                if (id.isEmpty()) continue;
+                JSONObject cost = m.optJSONObject("cost");
+                JSONObject textCost = cost != null ? cost.optJSONObject("text") : null;
+                JSONObject inC = textCost != null ? textCost.optJSONObject("input") : null;
+                JSONObject outC = textCost != null ? textCost.optJSONObject("output") : null;
+                if (inC == null || outC == null || !inC.has("price") || !outC.has("price")) continue;
+                if (inC.optDouble("price", 1.0) != 0.0 || outC.optDouble("price", 1.0) != 0.0) continue;
+                JSONObject api = m.optJSONObject("api");
+                JSONObject cc = api != null ? api.optJSONObject("chat-completions") : null;
+                String base = cc != null ? cc.optString("base_url", "") : "";
+                if (!base.startsWith("https://")) continue;
+                if (base.endsWith("/")) base = base.substring(0, base.length() - 1);
+                FREE_ENDPOINTS.put(id.toLowerCase(), base);
+                String name = m.optString("name", id).trim();
+                if (!name.toLowerCase().contains("free")) name = name + " (Free)";
+                out.add(new String[]{id, name});
+            }
+        }
+        return out;
+    }
     public static final String INSTRUCTIONS =
         "You are Vaio Agent on Android. Respond in the same language as the user (default English). " +
         "Be concise and accurate. Only perform requested actions. Batch independent read-only checks into fewer shell commands when possible to save steps. " +
@@ -36,6 +135,7 @@ public final class AgentEngine {
 
     public static TurnResult runTurn(
             String apiKey,
+            String geminiKey,
             String model,
             String sessionId,
             String cwd,
@@ -51,7 +151,7 @@ public final class AgentEngine {
         try {
             int n = 0;
             while (true) {
-                JSONObject msg = complete(apiKey, model, sessionId, history, disabledTools, false);
+                JSONObject msg = complete(apiKey, geminiKey, model, sessionId, history, disabledTools, false);
                 JSONArray toolCalls = msg.optJSONArray("tool_calls");
                 if (toolCalls == null || toolCalls.length() == 0) {
                     history.put(msg);
@@ -66,7 +166,7 @@ public final class AgentEngine {
                     u.put("role", "user");
                     u.put("content", "Tool step limit (" + maxSteps + ") reached. Provide a concise, clear summary of everything you gathered so far.");
                     summaryReq.put(u);
-                    JSONObject finalMsg = complete(apiKey, model, sessionId, summaryReq, disabledTools, true);
+                    JSONObject finalMsg = complete(apiKey, geminiKey, model, sessionId, summaryReq, disabledTools, true);
                     finalMsg.remove("tool_calls");
                     history.put(finalMsg);
                     res.history = history;
@@ -138,6 +238,7 @@ public final class AgentEngine {
 
     private static JSONObject complete(
             String apiKey,
+            String geminiKey,
             String model,
             String sessionId,
             JSONArray messages,
@@ -152,17 +253,34 @@ public final class AgentEngine {
             if (defs.length() > 0) payload.put("tools", defs);
         }
 
+        boolean useGemini = VaioState.isGeminiModel(model);
+        boolean useFree = !useGemini && isFreeOpenCodeModel(model);
+        String endpoint = VaioState.API_BASE + "/chat/completions";
+        String authKey = apiKey != null ? apiKey.trim() : "";
+        if (useGemini) {
+            endpoint = VaioState.GEMINI_OPENAI_BASE + "/chat/completions";
+            authKey = geminiKey != null ? geminiKey.trim() : "";
+            if (authKey.isEmpty()) throw new Exception("Gemini API key missing");
+        } else if (useFree) {
+            endpoint = freeModelBaseUrl(model) + "/chat/completions";
+            if (authKey.isEmpty()) authKey = "public";
+        } else if (authKey.isEmpty()) {
+            throw new Exception("OpenCode Go API key missing");
+        }
+
         byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
-        URL url = new URL(VaioState.API_BASE + "/chat/completions");
+        URL url = new URL(endpoint);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setRequestMethod("POST");
         conn.setConnectTimeout(25000);
         conn.setReadTimeout(120000);
         conn.setInstanceFollowRedirects(false);
         conn.setDoOutput(true);
-        conn.setRequestProperty("User-Agent", "vaio-agent/" + VaioState.APP_VERSION);
-        conn.setRequestProperty("x-opencode-session", "vaio-" + sessionId);
-        conn.setRequestProperty("Authorization", "Bearer " + apiKey);
+        conn.setRequestProperty("User-Agent", "vaio-agent/1.0");
+        if (!useGemini) {
+            conn.setRequestProperty("x-opencode-session", "vaio-" + sessionId);
+        }
+        conn.setRequestProperty("Authorization", "Bearer " + authKey);
         conn.setRequestProperty("Content-Type", "application/json");
 
         try (OutputStream os = conn.getOutputStream()) {
@@ -174,13 +292,28 @@ public final class AgentEngine {
             String reason;
             switch (code) {
                 case 401: reason = "check your API key"; break;
+                case 402: reason = "payment or credits required (try Free or Gemini models)"; break;
                 case 403: reason = "access denied"; break;
                 case 429: reason = "rate limit reached"; break;
                 case 400: reason = "check model and request format"; break;
                 case 404: reason = "endpoint or model not found"; break;
                 default:  reason = "request failed"; break;
             }
-            throw new Exception("HTTP " + code + " • " + reason);
+            String detail = "";
+            try {
+                InputStream es = conn.getErrorStream();
+                if (es != null) {
+                    String errRaw = readAll(es, 4096);
+                    JSONObject eo = new JSONObject(errRaw);
+                    JSONObject inner = eo.optJSONObject("error");
+                    String msg = inner != null ? inner.optString("message", "") : eo.optString("message", "");
+                    if (!msg.isEmpty()) {
+                        if (msg.length() > 140) msg = msg.substring(0, 140) + "…";
+                        detail = " (" + msg + ")";
+                    }
+                }
+            } catch (Exception ignored) {}
+            throw new Exception("HTTP " + code + " • " + reason + detail);
         }
 
         String raw = readAll(conn.getInputStream(), 4 * 1024 * 1024);
