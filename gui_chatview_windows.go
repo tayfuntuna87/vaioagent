@@ -373,7 +373,11 @@ func (a *guiApp) paintChatView(hdc uintptr, cr winRect) {
 		if hy+s(22) >= 0 && hy <= cr.Bottom {
 			drawStr(hdc, a.fBold, colPurple, "Vaio", winRect{bp.replyRC.Left, hy, bp.replyRC.Right, hy + s(20)}, dtLeft|dtVCenter|dtSingleLine)
 			vw := measureStrWidth(hdc, a.fBold, "Vaio")
-			sub := fmt.Sprintf("  ·  %s  ·  OpenCode Go", T(m.Agent))
+			prov := m.Provider
+			if prov == "" {
+				prov = a.st.activeProviderName()
+			}
+			sub := fmt.Sprintf("  ·  %s  ·  %s", T(m.Agent), prov)
 			drawStr(hdc, a.fSmall, colDim, sub, winRect{bp.replyRC.Left + vw, hy, bp.replyRC.Right, hy + s(20)}, dtLeft|dtVCenter|dtSingleLine)
 		}
 

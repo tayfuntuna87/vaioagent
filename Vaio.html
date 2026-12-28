@@ -607,7 +607,7 @@ function draw(){
  $('model').textContent=models[s.model]||models[0];$('folder').textContent=(live?cwd:s.folder);$('mode').textContent=t('fullAccess');$('count').textContent=s.steps+' / '+(state.maxSteps||100)+' '+t('steps')
  $('home').hidden=!!s.log.length;$('chat').hidden=!s.log.length;q.value=s.draft
  $('attach').innerHTML=s.files.map((f,i)=>'<button onclick="s.files.splice('+i+',1);draw()">'+esc(f.slice(0,26))+' <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>').join('')+(s.agent?'<button onclick="panel(\'agents\')">'+esc(agentNames[s.agent])+' <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>':'')
- $('chat').innerHTML=s.log.map((m,i)=>'<div class="msg me">'+esc(m.user)+'</div><strong class=purple>Vaio</strong> <small>· '+esc(m.agent||agentNames[s.agent])+(live?' · OpenCode Go':' · Demo')+'</small><div class="msg bot">'+renderMd(m.reply)+(m.code?'<pre><code>'+esc(m.code)+'</code></pre>':'')+(m.pending?'<div class=row><button class=primary onclick="resolveTask(true)">'+esc(t('approve'))+'</button><button class=border onclick="resolveTask(false)">'+esc(t('reject'))+'</button></div>':'<div class=msg-actions><button title="'+esc(t('copy'))+'" onclick="copyMsg('+i+')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg></button><button title="'+esc(t('editAgain'))+'" onclick="fill(s.log['+i+'].user)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg></button></div>')+'</div>').join('')
+ $('chat').innerHTML=s.log.map((m,i)=>{const prov=m.provider||(live?providerLabel(modelIDs[s.model]):'Demo');return '<div class="msg me">'+esc(m.user)+'</div><strong class=purple>Vaio</strong> <small>· '+esc(m.agent||agentNames[s.agent])+' · '+esc(prov)+'</small><div class="msg bot">'+renderMd(m.reply)+(m.code?'<pre><code>'+esc(m.code)+'</code></pre>':'')+(m.pending?'<div class=row><button class=primary onclick="resolveTask(true)">'+esc(t('approve'))+'</button><button class=border onclick="resolveTask(false)">'+esc(t('reject'))+'</button></div>':'<div class=msg-actions><button title="'+esc(t('copy'))+'" onclick="copyMsg('+i+')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg></button><button title="'+esc(t('editAgain'))+'" onclick="fill(s.log['+i+'].user)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg></button></div>')+'</div>'}).join('')
  $('stage').scrollTop=$('stage').scrollHeight
 }
 async function copyMsg(i){try{await navigator.clipboard.writeText(s.log[i].code||s.log[i].reply);toast(t('copied'))}catch{toast(t('clipboardDenied'))}}
@@ -723,11 +723,12 @@ async function api(data){
  if(!r.ok)throw Error(await r.text())
  return r.json()
 }
+function providerLabel(id){return isGemini(id)?'Gemini':(isFreeModel(id)?'OpenCode Free':'OpenCode Go')}
 function badge(){
  const curId=(s&&modelIDs[s.model])||''
  const isG=isGemini(curId),isF=!isG&&isFreeModel(curId)
  const ok=isG?geminiReady:(isF?true:ready)
- const lbl=isG?'Gemini':(isF?'OpenCode Free':'OpenCode Go')
+ const lbl=providerLabel(curId)
  const sp=document.querySelector('.provider span');if(sp)sp.textContent=lbl
  document.querySelector('.provider small').textContent=ok?t('ready'):t('keyRequired')
  document.querySelector('.dot').style.background=ok?'#76efad':'#edbd72'
@@ -776,7 +777,7 @@ async function executeTask(v){
  working=true
  const target=s
  if(!s.log.length)s.name=v.slice(0,42)
- const m={user:v,agent:t('agentNames')[s.agent],reply:t('working')}
+ const m={user:v,agent:t('agentNames')[s.agent],provider:providerLabel(curId),reply:t('working')}
  s.log.push(m);s.draft='';s.steps=0;draw()
  clearInterval(progTimer)
  progTimer=setInterval(async()=>{

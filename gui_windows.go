@@ -1014,7 +1014,11 @@ func (a *guiApp) paintChat(hdc uintptr, rc winRect, cur *uiSession, s func(int) 
 		hdrRC := winRect{baseX, y, baseX + maxW, y + s(20)}
 		if hdrRC.Bottom >= rc.Top && hdrRC.Top <= rc.Bottom {
 			drawStr(hdc, a.fBold, colPurple, "Vaio", hdrRC, dtLeft|dtVCenter|dtSingleLine)
-			sub := fmt.Sprintf("  ·  %s  ·  OpenCode Go", T(m.Agent))
+			prov := m.Provider
+			if prov == "" {
+				prov = a.st.activeProviderName()
+			}
+			sub := fmt.Sprintf("  ·  %s  ·  %s", T(m.Agent), prov)
 			vw := measureStrWidth(hdc, a.fBold, "Vaio")
 			drawStr(hdc, a.fSmall, colDim, sub, winRect{baseX + vw, y, baseX + maxW, y + s(20)}, dtLeft|dtVCenter|dtSingleLine)
 		}
@@ -1458,9 +1462,10 @@ func (a *guiApp) submitInput() {
 		cur.Name = sessionTitleFromPrompt(v)
 	}
 	cur.Log = append(cur.Log, uiMsg{
-		User:  v,
-		Agent: defaultAgents[cur.Agent],
-		Reply: T("Working…"),
+		User:     v,
+		Agent:    defaultAgents[cur.Agent],
+		Provider: a.st.activeProviderName(),
+		Reply:    T("Working…"),
 	})
 	msgIdx := len(cur.Log) - 1
 	cur.Draft = ""
