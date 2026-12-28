@@ -158,19 +158,32 @@ func complete(c config, h []message) (message, error) {
 	} else if authKey == "" {
 		return message{}, fmt.Errorf("OpenCode Go API key missing")
 	}
-	r, err := http.NewRequest("POST", endpoint, bytes.NewReader(body))
-	if err != nil {
-		return message{}, err
-	}
-	r.Header.Set("User-Agent", "vaio-agent/1.0")
-	if !useGemini {
-		r.Header.Set("x-opencode-session", sessionID)
-	}
-	r.Header.Set("Authorization", "Bearer "+authKey)
-	r.Header.Set("Content-Type", "application/json")
-	res, err := client.Do(r)
-	if err != nil {
-		return message{}, fmt.Errorf("ağ, TLS veya zaman aşımı hatası: %w", err)
+	var res *http.Response
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * 1500 * time.Millisecond)
+		}
+		r, reqErr := http.NewRequest("POST", endpoint, bytes.NewReader(body))
+		if reqErr != nil {
+			return message{}, reqErr
+		}
+		r.Header.Set("User-Agent", "vaio-agent/1.0")
+		if !useGemini {
+			r.Header.Set("x-opencode-session", sessionID)
+		}
+		r.Header.Set("Authorization", "Bearer "+authKey)
+		r.Header.Set("Content-Type", "application/json")
+		res, err = client.Do(r)
+		if err != nil {
+			return message{}, fmt.Errorf("ağ, TLS veya zaman aşımı hatası: %w", err)
+		}
+		if res.StatusCode == 503 && attempt < 2 {
+			_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
+			res.Body.Close()
+			continue
+		}
+		break
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
@@ -181,6 +194,7 @@ func complete(c config, h []message) (message, error) {
 			403: "erişim reddedildi",
 			404: "adres veya model bulunamadı",
 			429: "kullanım sınırı doldu",
+			503: "sunucu geçici olarak yoğun (Service Unavailable)",
 		}[res.StatusCode]
 		if reason == "" {
 			reason = "istek başarısız, sağlayıcıyı ve ayarları kontrol edin"
@@ -204,21 +218,40 @@ func complete(c config, h []message) (message, error) {
 }
 
 func extractAPIError(b []byte) string {
-	var e1 struct {
+	type errObj struct {
 		Error struct {
 			Message string `json:"message"`
 		} `json:"error"`
 		Message string `json:"message"`
 	}
+	trim := func(s string) string {
+		s = strings.Join(strings.Fields(s), " ")
+		if len(s) > 160 {
+			return s[:160] + "…"
+		}
+		return s
+	}
+	var e1 errObj
 	if json.Unmarshal(b, &e1) == nil {
-		msg := strings.TrimSpace(e1.Error.Message)
-		if msg == "" {
-			msg = strings.TrimSpace(e1.Message)
+		if m := strings.TrimSpace(e1.Error.Message); m != "" {
+			return trim(m)
 		}
-		if len(msg) > 140 {
-			msg = msg[:140] + "…"
+		if m := strings.TrimSpace(e1.Message); m != "" {
+			return trim(m)
 		}
-		return msg
+	}
+	var eArr []errObj
+	if json.Unmarshal(b, &eArr) == nil && len(eArr) > 0 {
+		if m := strings.TrimSpace(eArr[0].Error.Message); m != "" {
+			return trim(m)
+		}
+		if m := strings.TrimSpace(eArr[0].Message); m != "" {
+			return trim(m)
+		}
+	}
+	plain := trim(string(b))
+	if plain != "" && !strings.HasPrefix(plain, "<") {
+		return plain
 	}
 	return ""
 }

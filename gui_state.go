@@ -22,11 +22,12 @@ var (
 )
 
 type uiMsg struct {
-	User  string   `json:"user"`
-	Agent string   `json:"agent"`
-	Reply string   `json:"reply"`
-	Calls []string `json:"calls,omitempty"`
-	Err   bool     `json:"err,omitempty"`
+	User     string   `json:"user"`
+	Agent    string   `json:"agent"`
+	Provider string   `json:"provider,omitempty"`
+	Reply    string   `json:"reply"`
+	Calls    []string `json:"calls,omitempty"`
+	Err      bool     `json:"err,omitempty"`
 }
 
 type uiSession struct {

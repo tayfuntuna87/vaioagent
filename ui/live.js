@@ -584,7 +584,7 @@ function draw(){
  $('model').textContent=models[s.model]||models[0];$('folder').textContent=(live?cwd:s.folder);$('mode').textContent=t('fullAccess');$('count').textContent=s.steps+' / '+(state.maxSteps||100)+' '+t('steps')
  $('home').hidden=!!s.log.length;$('chat').hidden=!s.log.length;q.value=s.draft
  $('attach').innerHTML=s.files.map((f,i)=>'<button onclick="s.files.splice('+i+',1);draw()">'+esc(f.slice(0,26))+' @X</button>').join('')+(s.agent?'<button onclick="panel(\'agents\')">'+esc(agentNames[s.agent])+' @ChevronDown</button>':'')
- $('chat').innerHTML=s.log.map((m,i)=>'<div class="msg me">'+esc(m.user)+'</div><strong class=purple>Vaio</strong> <small>· '+esc(m.agent||agentNames[s.agent])+(live?' · OpenCode Go':' · Demo')+'</small><div class="msg bot">'+renderMd(m.reply)+(m.code?'<pre><code>'+esc(m.code)+'</code></pre>':'')+(m.pending?'<div class=row><button class=primary onclick="resolveTask(true)">'+esc(t('approve'))+'</button><button class=border onclick="resolveTask(false)">'+esc(t('reject'))+'</button></div>':'<div class=msg-actions><button title="'+esc(t('copy'))+'" onclick="copyMsg('+i+')">@Copy</button><button title="'+esc(t('editAgain'))+'" onclick="fill(s.log['+i+'].user)">@Pencil</button></div>')+'</div>').join('')
+ $('chat').innerHTML=s.log.map((m,i)=>{const prov=m.provider||(live?providerLabel(modelIDs[s.model]):'Demo');return '<div class="msg me">'+esc(m.user)+'</div><strong class=purple>Vaio</strong> <small>· '+esc(m.agent||agentNames[s.agent])+' · '+esc(prov)+'</small><div class="msg bot">'+renderMd(m.reply)+(m.code?'<pre><code>'+esc(m.code)+'</code></pre>':'')+(m.pending?'<div class=row><button class=primary onclick="resolveTask(true)">'+esc(t('approve'))+'</button><button class=border onclick="resolveTask(false)">'+esc(t('reject'))+'</button></div>':'<div class=msg-actions><button title="'+esc(t('copy'))+'" onclick="copyMsg('+i+')">@Copy</button><button title="'+esc(t('editAgain'))+'" onclick="fill(s.log['+i+'].user)">@Pencil</button></div>')+'</div>'}).join('')
  $('stage').scrollTop=$('stage').scrollHeight
 }
 async function copyMsg(i){try{await navigator.clipboard.writeText(s.log[i].code||s.log[i].reply);toast(t('copied'))}catch{toast(t('clipboardDenied'))}}
@@ -700,11 +700,12 @@ async function api(data){
  if(!r.ok)throw Error(await r.text())
  return r.json()
 }
+function providerLabel(id){return isGemini(id)?'Gemini':(isFreeModel(id)?'OpenCode Free':'OpenCode Go')}
 function badge(){
  const curId=(s&&modelIDs[s.model])||''
  const isG=isGemini(curId),isF=!isG&&isFreeModel(curId)
  const ok=isG?geminiReady:(isF?true:ready)
- const lbl=isG?'Gemini':(isF?'OpenCode Free':'OpenCode Go')
+ const lbl=providerLabel(curId)
  const sp=document.querySelector('.provider span');if(sp)sp.textContent=lbl
  document.querySelector('.provider small').textContent=ok?t('ready'):t('keyRequired')
  document.querySelector('.dot').style.background=ok?'#76efad':'#edbd72'
@@ -753,7 +754,7 @@ async function executeTask(v){
  working=true
  const target=s
  if(!s.log.length)s.name=v.slice(0,42)
- const m={user:v,agent:t('agentNames')[s.agent],reply:t('working')}
+ const m={user:v,agent:t('agentNames')[s.agent],provider:providerLabel(curId),reply:t('working')}
  s.log.push(m);s.draft='';s.steps=0;draw()
  clearInterval(progTimer)
  progTimer=setInterval(async()=>{

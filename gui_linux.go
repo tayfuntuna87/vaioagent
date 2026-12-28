@@ -1325,7 +1325,11 @@ func (a *linGUIApp) paintChat(img *image.RGBA, rc linRect, cur *uiSession, s fun
 		if hdrRC.B >= rc.T && hdrRC.T <= rc.B {
 			lDrawStr(img, a.fonts.bold, lColPurple, "Vaio", hdrRC.intersect(rc), alignLeft, false)
 			vw := lMeasureWidth(a.fonts.bold, "Vaio")
-			sub := fmt.Sprintf("  ·  %s  ·  OpenCode Go", T(m.Agent))
+			prov := m.Provider
+			if prov == "" {
+				prov = a.st.activeProviderName()
+			}
+			sub := fmt.Sprintf("  ·  %s  ·  %s", T(m.Agent), prov)
 			lDrawStr(img, a.fonts.small, lColDim, sub, linRect{baseX + vw, y, baseX + maxW, y + s(20)}.intersect(rc), alignLeft, true)
 		}
 		y += s(22)
@@ -1900,9 +1904,10 @@ func (a *linGUIApp) submitInput() {
 		cur.Name = sessionTitleFromPrompt(v)
 	}
 	cur.Log = append(cur.Log, uiMsg{
-		User:  v,
-		Agent: defaultAgents[cur.Agent],
-		Reply: T("Working…"),
+		User:     v,
+		Agent:    defaultAgents[cur.Agent],
+		Provider: a.st.activeProviderName(),
+		Reply:    T("Working…"),
 	})
 	msgIdx := len(cur.Log) - 1
 	cur.Draft = ""

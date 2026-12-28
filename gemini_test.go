@@ -21,6 +21,8 @@ func TestFetchGeminiModelsFromMock(t *testing.T) {
 			"models": [
 				{"name":"models/gemini-4-hydrogen","displayName":"Gemini 4 Hydrogen","supportedGenerationMethods":["generateContent"]},
 				{"name":"models/gemini-4-neon","displayName":"Gemini 4 Neon","supportedGenerationMethods":["generateContent"]},
+				{"name":"models/gemini-1.5-pro","displayName":"Gemini 1.5 Pro","supportedGenerationMethods":["generateContent"]},
+				{"name":"models/gemini-2.0-flash","displayName":"Gemini 2.0 Flash","description":"Deprecated model","supportedGenerationMethods":["generateContent"]},
 				{"name":"models/gemini-embedding-001","displayName":"Gemini Embedding","supportedGenerationMethods":["embedContent"]},
 				{"name":"models/gemini-3.5-flash-lite","displayName":"Gemini 3.5 Flash-Lite","supportedGenerationMethods":["generateContent"]}
 			]

@@ -180,11 +180,36 @@ func fetchGeminiModelsFrom(endpoint string) ([]geminiModelItem, error) {
 	return parseGeminiModelsJSON(body)
 }
 
+func isDiscontinuedGeminiModel(id, displayName, description string) bool {
+	low := strings.ToLower(strings.TrimSpace(id))
+	legacyPrefixes := []string{
+		"gemini-1.0", "gemini-1.5", "gemini-2.0",
+		"gemini-pro", "gemini-ultra", "gemini-exp-",
+	}
+	for _, p := range legacyPrefixes {
+		if strings.HasPrefix(low, p) {
+			return true
+		}
+	}
+	meta := strings.ToLower(displayName + " " + description)
+	markers := []string{
+		"deprecated", "discontinued", "shut down", "shutdown",
+		"retired", "no longer available", "end of life",
+	}
+	for _, m := range markers {
+		if strings.Contains(meta, m) {
+			return true
+		}
+	}
+	return false
+}
+
 func parseGeminiModelsJSON(body []byte) ([]geminiModelItem, error) {
 	var raw struct {
 		Models []struct {
 			Name                       string   `json:"name"`
 			DisplayName                string   `json:"displayName"`
+			Description                string   `json:"description"`
 			SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
 		} `json:"models"`
 	}
@@ -197,6 +222,9 @@ func parseGeminiModelsJSON(body []byte) ([]geminiModelItem, error) {
 		id := strings.TrimPrefix(strings.TrimSpace(m.Name), "models/")
 		low := strings.ToLower(id)
 		if !strings.HasPrefix(low, "gemini-") {
+			continue
+		}
+		if isDiscontinuedGeminiModel(id, m.DisplayName, m.Description) {
 			continue
 		}
 		// Skip non-chat/media-only/embedding models
