@@ -16,9 +16,10 @@ import (
 )
 
 type config struct {
-	Key   string `json:"api_key,omitempty"`
-	URL   string `json:"base_url"`
-	Model string `json:"model"`
+	Key       string `json:"api_key,omitempty"`
+	GeminiKey string `json:"gemini_api_key,omitempty"`
+	URL       string `json:"base_url"`
+	Model     string `json:"model"`
 }
 type call struct {
 	ID       string `json:"id"`
@@ -70,9 +71,14 @@ func setup(web bool) (config, error) {
 	}
 	original := disk
 	c := disk
-	for k, p := range map[string]*string{"OPENCODE_API_KEY": &c.Key, "OPENCODE_BASE_URL": &c.URL, "OPENCODE_MODEL": &c.Model} {
+	for k, p := range map[string]*string{"OPENCODE_API_KEY": &c.Key, "GEMINI_API_KEY": &c.GeminiKey, "OPENCODE_BASE_URL": &c.URL, "OPENCODE_MODEL": &c.Model} {
 		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
 			*p = v
+		}
+	}
+	if c.GeminiKey == "" {
+		if gk := loadGeminiKey(); gk != "" {
+			c.GeminiKey = gk
 		}
 	}
 	if c.URL == "" {
@@ -134,13 +140,33 @@ func complete(c config, h []message) (message, error) {
 		payload["tools"] = defs
 	}
 	body, _ := json.Marshal(payload)
-	r, err := http.NewRequest("POST", strings.TrimRight(c.URL, "/")+"/chat/completions", bytes.NewReader(body))
+	useGemini := isGeminiModel(c.Model)
+	useFree := !useGemini && isFreeOpenCodeModel(c.Model)
+	endpoint := strings.TrimRight(c.URL, "/") + "/chat/completions"
+	authKey := c.Key
+	if useGemini {
+		endpoint = geminiOpenAIBase + "/chat/completions"
+		authKey = c.GeminiKey
+		if authKey == "" {
+			return message{}, fmt.Errorf("Gemini API key missing")
+		}
+	} else if useFree {
+		endpoint = freeModelBaseURL(c.Model) + "/chat/completions"
+		if authKey == "" {
+			authKey = "public"
+		}
+	} else if authKey == "" {
+		return message{}, fmt.Errorf("OpenCode Go API key missing")
+	}
+	r, err := http.NewRequest("POST", endpoint, bytes.NewReader(body))
 	if err != nil {
 		return message{}, err
 	}
 	r.Header.Set("User-Agent", "vaio-agent/1.0")
-	r.Header.Set("x-opencode-session", sessionID)
-	r.Header.Set("Authorization", "Bearer "+c.Key)
+	if !useGemini {
+		r.Header.Set("x-opencode-session", sessionID)
+	}
+	r.Header.Set("Authorization", "Bearer "+authKey)
 	r.Header.Set("Content-Type", "application/json")
 	res, err := client.Do(r)
 	if err != nil {
@@ -148,9 +174,20 @@ func complete(c config, h []message) (message, error) {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		reason := map[int]string{401: "API anahtarını kontrol edin", 403: "erişim reddedildi", 429: "kullanım sınırı doldu", 400: "model ve istek biçimini kontrol edin", 404: "adres veya model bulunamadı"}[res.StatusCode]
+		reason := map[int]string{
+			400: "model ve istek biçimini kontrol edin",
+			401: "API anahtarını kontrol edin",
+			402: "bakiye veya abonelik gerekli (Payment Required)",
+			403: "erişim reddedildi",
+			404: "adres veya model bulunamadı",
+			429: "kullanım sınırı doldu",
+		}[res.StatusCode]
 		if reason == "" {
 			reason = "istek başarısız, sağlayıcıyı ve ayarları kontrol edin"
+		}
+		errBody, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
+		if detail := extractAPIError(errBody); detail != "" {
+			return message{}, fmt.Errorf("HTTP %d • %s (%s)", res.StatusCode, reason, detail)
 		}
 		return message{}, fmt.Errorf("HTTP %d • %s", res.StatusCode, reason)
 	}
@@ -164,6 +201,26 @@ func complete(c config, h []message) (message, error) {
 		return message{}, fmt.Errorf("boş yanıt")
 	}
 	return m, nil
+}
+
+func extractAPIError(b []byte) string {
+	var e1 struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(b, &e1) == nil {
+		msg := strings.TrimSpace(e1.Error.Message)
+		if msg == "" {
+			msg = strings.TrimSpace(e1.Message)
+		}
+		if len(msg) > 140 {
+			msg = msg[:140] + "…"
+		}
+		return msg
+	}
+	return ""
 }
 const defaultMaxSteps = 100
 

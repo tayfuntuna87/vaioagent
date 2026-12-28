@@ -98,6 +98,7 @@ type linGUIApp struct {
 	doneCh     chan *linTaskResult
 	updCheckCh chan linUpdateCheckRes
 	updDlCh    chan updateDownloadResult
+	gemModCh   chan linGeminiModelsRes
 	activeSID  string
 
 	// Update dialog state
@@ -143,6 +144,12 @@ type linUpdateCheckRes struct {
 	err  error
 }
 
+type linGeminiModelsRes struct {
+	models []geminiModelItem
+	err    error
+	silent bool
+}
+
 func runGUI(c config) bool {
 	x11, err := connectX11()
 	if err != nil {
@@ -161,6 +168,10 @@ func runGUI(c config) bool {
 	st := newUIState(cwd, c.Model, prefs)
 	loadSessions(sp, st)
 	st.Ready = c.Key != ""
+	st.GeminiReady = c.GeminiKey != ""
+	if st.GeminiReady {
+		st.mergeGeminiModels(defaultGeminiModels)
+	}
 	if cur := st.current(); cur != nil && cur.Model < len(st.ModelIDs) {
 		c.Model = st.ModelIDs[cur.Model]
 	}
@@ -205,12 +216,17 @@ func runGUI(c config) bool {
 		doneCh:       make(chan *linTaskResult, 4),
 		updCheckCh:   make(chan linUpdateCheckRes, 2),
 		updDlCh:      make(chan updateDownloadResult, 2),
+		gemModCh:     make(chan linGeminiModelsRes, 2),
 		mdCache:      map[mdCacheKey]mdCacheVal{},
 		dirty:        true,
 	}
 	defer app.fonts.close()
 
-	if !st.Ready {
+	if st.GeminiReady {
+		app.fetchGeminiModelsAsync(true)
+	}
+	app.fetchFreeModelsAsync(true)
+	if !st.anyProviderReady() {
 		app.showToast(T("Enter your OpenCode Go API key to get started."))
 		app.openSettingsModal()
 	}
@@ -262,6 +278,18 @@ func runGUI(c config) bool {
 				app.saveSessions()
 				time.Sleep(350 * time.Millisecond)
 				return true
+			}
+		case gm := <-app.gemModCh:
+			if gm.err != nil {
+				if !gm.silent {
+					app.showToast("Gemini: " + gm.err.Error())
+				}
+			} else if len(gm.models) > 0 {
+				app.st.mergeGeminiModels(gm.models)
+				if !gm.silent {
+					app.showToast(fmt.Sprintf(T("Gemini models loaded: %d"), len(gm.models)))
+				}
+				app.dirty = true
 			}
 		case <-caretTicker.C:
 			if app.toast != "" && time.Now().After(app.toastUntil) {
@@ -1079,18 +1107,19 @@ func (a *linGUIApp) paintTabs(img *image.RGBA, rc linRect, s func(int) int) {
 
 	statusText := T("Key required")
 	dotCol := lColAmber
-	if a.st.Ready {
+	if a.st.activeProviderReady() {
 		statusText = T("Ready")
 		dotCol = lColGreen
 	}
-	statusW := lMeasureWidth(a.fonts.small, "OpenCode Go · "+statusText) + s(28)
+	provLbl := a.st.activeProviderName() + " · " + statusText
+	statusW := lMeasureWidth(a.fonts.small, provLbl) + s(28)
 	statusRC := linRect{langRC.L - statusW - s(8), rc.T + s(6), langRC.L - s(8), rc.B - s(6)}
 	if statusRC.L > x+s(90) {
 		if a.isHover(len(a.hits)) {
 			lDrawRoundBox(img, statusRC, s(6), lColHover, lColNone)
 		}
 		lDrawDot(img, statusRC.L+s(10), (statusRC.T+statusRC.B)/2, s(4), dotCol)
-		lDrawStr(img, a.fonts.small, lColDim, "OpenCode Go · "+statusText, linRect{statusRC.L + s(20), statusRC.T, statusRC.R - s(4), statusRC.B}, alignLeft, true)
+		lDrawStr(img, a.fonts.small, lColDim, provLbl, linRect{statusRC.L + s(20), statusRC.T, statusRC.R - s(4), statusRC.B}, alignLeft, true)
 		a.addHit(statusRC, "settings", 0)
 	}
 
@@ -1857,7 +1886,7 @@ func (a *linGUIApp) submitInput() {
 		return
 	}
 
-	if !a.st.Ready {
+	if !a.st.activeProviderReady() {
 		a.openSettingsModal()
 		return
 	}

@@ -209,6 +209,33 @@ func (a *linGUIApp) openUpdatesModal() {
 	a.modal = m
 }
 
+func (a *linGUIApp) fetchFreeModelsAsync(silent bool) {
+	if !silent {
+		a.showToast(T("Working…"))
+	}
+	go func() {
+		list, err := fetchOpenCodeFreeModels()
+		a.gemModCh <- linGeminiModelsRes{models: list, err: err, silent: silent}
+	}()
+}
+
+func (a *linGUIApp) fetchGeminiModelsAsync(silent bool) {
+	key := strings.TrimSpace(a.cfg.GeminiKey)
+	if key == "" {
+		if !silent {
+			a.showToast(T("Enter your API key first."))
+		}
+		return
+	}
+	if !silent {
+		a.showToast(T("Fetching Gemini models…"))
+	}
+	go func(k string) {
+		list, err := fetchGeminiModels(k)
+		a.gemModCh <- linGeminiModelsRes{models: list, err: err, silent: silent}
+	}(key)
+}
+
 // ---------- Settings Modal (Responsive 2-column) ----------
 
 func (a *linGUIApp) openSettingsModal() {
@@ -217,16 +244,21 @@ func (a *linGUIApp) openSettingsModal() {
 		curModel = a.st.ModelIDs[cur.Model]
 	}
 	edKey := newLinTextEdit("", false, true, T("OpenCode Go API key"))
+	edGemKey := newLinTextEdit("", false, true, T("Gemini API key"))
 	edModel := newLinTextEdit(curModel, false, false, T("Custom model ID…"))
 	edNote := newLinTextEdit(a.st.Memory, true, false, T("Memory / Local Note (system prompt)"))
 
-	keyStatus := T("Enter your OpenCode Go API key.")
+	keyStatus := T("Key required")
 	if a.st.Ready {
-		keyStatus = T("Key saved locally (~/.config/vaio-agent/api_key, 0600). Enter a new key to replace it.")
+		keyStatus = T("Ready")
+	}
+	gemStatus := T("Key required")
+	if a.st.GeminiReady {
+		gemStatus = T("Ready")
 	}
 
-	dlgW := minInt(maxInt(a.w*86/100, 660), 1040)
-	dlgH := minInt(maxInt(a.h*90/100, 480), 660)
+	dlgW := minInt(maxInt(a.w*88/100, 680), 1080)
+	dlgH := minInt(maxInt(a.h*92/100, 510), 690)
 
 	saveKeyInput := func(requireNonEmpty bool) bool {
 		k := strings.TrimSpace(edKey.String())
@@ -248,7 +280,33 @@ func (a *linGUIApp) openSettingsModal() {
 		a.cfg.Key = k
 		a.st.Ready = true
 		edKey.SetText("")
-		keyStatus = T("Key saved locally (~/.config/vaio-agent/api_key, 0600). Enter a new key to replace it.")
+		keyStatus = T("Ready")
+		return true
+	}
+
+	saveGemKeyInput := func(requireNonEmpty bool) bool {
+		k := strings.TrimSpace(edGemKey.String())
+		if k == "" {
+			if requireNonEmpty {
+				gemStatus = T("Enter your API key first.")
+				return false
+			}
+			return true
+		}
+		if len(k) > 4096 || strings.IndexFunc(k, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
+			gemStatus = T("Invalid API key format.")
+			return false
+		}
+		if err := storeGeminiKey(k); err != nil {
+			gemStatus = T("Could not save key: ") + err.Error()
+			return false
+		}
+		a.cfg.GeminiKey = k
+		a.st.GeminiReady = true
+		a.st.mergeGeminiModels(defaultGeminiModels)
+		edGemKey.SetText("")
+		gemStatus = T("Ready")
+		a.fetchGeminiModelsAsync(false)
 		return true
 	}
 
@@ -257,28 +315,28 @@ func (a *linGUIApp) openSettingsModal() {
 		w:         dlgW,
 		h:         dlgH,
 		kind:      "settings",
-		edits:     []*linTextEdit{edKey, edModel, edNote},
+		edits:     []*linTextEdit{edKey, edGemKey, edModel, edNote},
 		focusEdit: 0,
 	}
 
 	m.paintFn = func(m *linModal, img *image.RGBA, rc linRect, s func(int) int) {
-		pad := 16
+		pad := 14
 		gap := 14
 		innerPad := 12
 		colW := (rc.W() - pad*2 - gap) / 2
 		lX := rc.L + pad
 		rX := lX + colW + gap
 
-		btnH := minInt(maxInt(s(30), 28), 38)
-		editH := minInt(maxInt(s(28), 26), 36)
+		btnH := minInt(maxInt(s(28), 26), 34)
+		editH := minInt(maxInt(s(27), 25), 34)
 		footerH := btnH + 16
 		footerY := rc.B - footerH
-		topY := rc.T + 12
-		cardGap := 10
-		availH := footerY - topY - 10 - cardGap*2
+		topY := rc.T + 10
+		cardGap := 8
+		availH := footerY - topY - 8 - cardGap*2
 
-		c1H := availH * 36 / 100
-		c2H := availH * 22 / 100
+		c1H := availH * 47 / 100
+		c2H := availH * 19 / 100
 		c3H := availH - c1H - c2H
 		c1 := linRect{lX, topY, lX + colW, topY + c1H}
 		c2 := linRect{lX, c1.B + cardGap, lX + colW, c1.B + cardGap + c2H}
@@ -291,17 +349,37 @@ func (a *linGUIApp) openSettingsModal() {
 		c5 := linRect{rX, c4.B + cardGap, rX + colW, c4.B + cardGap + c5H}
 		c6 := linRect{rX, c5.B + cardGap, rX + colW, c5.B + cardGap + c6H}
 
-		// Card 1: API Key
+		// Card 1: OpenCode Go API Key + Gemini API Key
 		lDrawRoundBox(img, c1, 10, lColBg, lColLine)
-		lDrawStr(img, a.fonts.bold, lColPurple, T("OpenCode Go • API Key"), linRect{c1.L + innerPad, c1.T + 8, c1.R - innerPad, c1.T + 30}, alignLeft, true)
-		saveKeyRC := linRect{c1.L + innerPad, c1.B - innerPad - btnH, c1.L + innerPad + 120, c1.B - innerPad}
-		delKeyRC := linRect{saveKeyRC.R + 8, saveKeyRC.T, saveKeyRC.R + 104, saveKeyRC.B}
-		edKey.rc = linRect{c1.L + innerPad, saveKeyRC.T - 8 - editH, c1.R - innerPad, saveKeyRC.T - 8}
-		lDrawWrapped(img, a.fonts.small, lColDim, keyStatus, linRect{c1.L + innerPad, c1.T + 32, c1.R - innerPad, edKey.rc.T - 4}, c1)
+		halfC1 := c1.T + c1.H()/2
+		// Top half: OpenCode Go
+		lDrawStr(img, a.fonts.bold, lColPurple, T("OpenCode Go • API Key")+" ("+keyStatus+")", linRect{c1.L + innerPad, c1.T + 6, c1.R - innerPad, c1.T + 26}, alignLeft, true)
+		ocBtnY := halfC1 - 4 - btnH
+		edKey.rc = linRect{c1.L + innerPad, ocBtnY - 5 - editH, c1.R - innerPad, ocBtnY - 5}
 		edKey.draw(img, a.fonts.body, m.focusEdit == 0, a.caretOn, true)
+		saveKeyRC := linRect{c1.L + innerPad, ocBtnY, c1.L + innerPad + 104, ocBtnY + btnH}
 		a.drawModalBtn(m, img, saveKeyRC, T("Save key"), "save_key", 0, true, s)
 		if a.st.Ready {
-			a.drawModalBtn(m, img, delKeyRC, T("Remove"), "del_key", 0, false, s)
+			a.drawModalBtn(m, img, linRect{saveKeyRC.R + 8, ocBtnY, saveKeyRC.R + 92, ocBtnY + btnH}, T("Remove"), "del_key", 0, false, s)
+		}
+		// Divider
+		lDrawHLine(img, c1.L+innerPad, c1.R-innerPad, halfC1+1, lColLine)
+		// Bottom half: Gemini API Key
+		lDrawStr(img, a.fonts.bold, lColGreen, T("Gemini API Key (Google AI Studio)")+" ("+gemStatus+")", linRect{c1.L + innerPad, halfC1 + 5, c1.R - innerPad, halfC1 + 25}, alignLeft, true)
+		gmBtnY := c1.B - 8 - btnH
+		edGemKey.rc = linRect{c1.L + innerPad, gmBtnY - 5 - editH, c1.R - innerPad, gmBtnY - 5}
+		edGemKey.draw(img, a.fonts.body, m.focusEdit == 1, a.caretOn, true)
+		saveGemRC := linRect{c1.L + innerPad, gmBtnY, c1.L + innerPad + 104, gmBtnY + btnH}
+		a.drawModalBtn(m, img, saveGemRC, T("Save key"), "save_gem_key", 0, true, s)
+		nextX := saveGemRC.R + 8
+		if a.st.GeminiReady {
+			delGemRC := linRect{nextX, gmBtnY, nextX + 82, gmBtnY + btnH}
+			a.drawModalBtn(m, img, delGemRC, T("Remove"), "del_gem_key", 0, false, s)
+			nextX = delGemRC.R + 8
+			fetchRC := linRect{nextX, gmBtnY, c1.R - innerPad, gmBtnY + btnH}
+			if fetchRC.W() >= 76 {
+				a.drawModalBtn(m, img, fetchRC, "↻ "+T("Fetch Gemini models"), "fetch_gem_models", 0, false, s)
+			}
 		}
 
 		// Card 2: Model
@@ -309,17 +387,17 @@ func (a *linGUIApp) openSettingsModal() {
 		mY := c2.B - innerPad - editH
 		listBtnRC := linRect{c2.R - innerPad - 82, mY, c2.R - innerPad, mY + editH}
 		edModel.rc = linRect{c2.L + innerPad, mY, listBtnRC.L - 8, mY + editH}
-		lDrawStr(img, a.fonts.bold, lColText, T("Model ID (custom model supported)"), linRect{c2.L + innerPad, c2.T + 8, c2.R - innerPad, mY - 4}, alignLeft, true)
-		edModel.draw(img, a.fonts.body, m.focusEdit == 1, a.caretOn, true)
+		lDrawStr(img, a.fonts.bold, lColText, T("Model ID (custom model supported)"), linRect{c2.L + innerPad, c2.T + 6, c2.R - innerPad, mY - 2}, alignLeft, true)
+		edModel.draw(img, a.fonts.body, m.focusEdit == 2, a.caretOn, true)
 		a.drawModalBtn(m, img, listBtnRC, T("List ▾"), "pick_model", 0, false, s)
 
 		// Card 3: Agent Tools (2x2)
 		lDrawRoundBox(img, c3, 10, lColBg, lColLine)
-		lDrawStr(img, a.fonts.bold, lColText, T("Agent Tools (enable / disable)"), linRect{c3.L + innerPad, c3.T + 8, c3.R - innerPad, c3.T + 30}, alignLeft, true)
-		tTop := c3.T + 34
-		tAvailH := c3.B - 10 - tTop
-		tGap := 8
-		tBtnH := minInt(maxInt((tAvailH-tGap)/2, 24), 42)
+		lDrawStr(img, a.fonts.bold, lColText, T("Agent Tools (enable / disable)"), linRect{c3.L + innerPad, c3.T + 6, c3.R - innerPad, c3.T + 26}, alignLeft, true)
+		tTop := c3.T + 28
+		tAvailH := c3.B - 8 - tTop
+		tGap := 6
+		tBtnH := minInt(maxInt((tAvailH-tGap)/2, 22), 38)
 		halfW := (c3.W() - innerPad*2 - 8) / 2
 		for i, name := range defaultTools {
 			row := i / 2
@@ -371,7 +449,7 @@ func (a *linGUIApp) openSettingsModal() {
 		lDrawRoundBox(img, c6, 10, lColBg, lColLine)
 		lDrawStr(img, a.fonts.bold, lColText, T("Memory / Local Note (system prompt)"), linRect{c6.L + innerPad, c6.T + 8, c6.R - innerPad, c6.T + 30}, alignLeft, true)
 		edNote.rc = linRect{c6.L + innerPad, c6.T + 32, c6.R - innerPad, c6.B - 10}
-		edNote.draw(img, a.fonts.body, m.focusEdit == 2, a.caretOn, true)
+		edNote.draw(img, a.fonts.body, m.focusEdit == 3, a.caretOn, true)
 
 		// Footer bar
 		lDrawHLine(img, rc.L+pad, rc.R-pad, footerY, lColLine)
@@ -401,8 +479,23 @@ func (a *linGUIApp) openSettingsModal() {
 			}
 			a.cfg.Key = ""
 			a.st.Ready = false
-			keyStatus = T("Saved API key removed.")
+			keyStatus = T("Key required")
 			a.showToast(T("API key removed"))
+		case "save_gem_key":
+			if saveGemKeyInput(true) {
+				a.showToast(T("Gemini key saved"))
+			}
+		case "del_gem_key":
+			if err := storeGeminiKey(""); err != nil {
+				gemStatus = T("Could not remove key: ") + err.Error()
+				return
+			}
+			a.cfg.GeminiKey = ""
+			a.st.GeminiReady = false
+			gemStatus = T("Key required")
+			a.showToast(T("Gemini key removed"))
+		case "fetch_gem_models":
+			a.fetchGeminiModelsAsync(false)
 		case "pick_model":
 			a.openModelsModal()
 		case "toggle_tool":
@@ -438,7 +531,7 @@ func (a *linGUIApp) openSettingsModal() {
 		case "pick_cwd":
 			a.pickWorkingFolderLinux()
 		case "save_all":
-			if !saveKeyInput(false) {
+			if !saveKeyInput(false) || !saveGemKeyInput(false) {
 				return
 			}
 			if mid := strings.TrimSpace(edModel.String()); mid != "" {
@@ -650,8 +743,24 @@ func (a *linGUIApp) openModelsModal() {
 		pad := s(16)
 		y := rc.T + pad
 		cur := a.st.current()
+		if a.st.GeminiReady {
+			half := (rc.W() - pad*2 - s(8)) / 2
+			a.drawModalBtn(m, img, linRect{rc.L + pad, y, rc.L + pad + half, y + s(30)}, "↻ "+T("Fetch Gemini models"), "fetch_gem", 0, false, s)
+			a.drawModalBtn(m, img, linRect{rc.L + pad + half + s(8), y, rc.R - pad, y + s(30)}, "↻ "+T("Fetch Free Models"), "fetch_free", 0, false, s)
+			y += s(38)
+		} else {
+			a.drawModalBtn(m, img, linRect{rc.L + pad, y, rc.R - pad, y + s(30)}, "↻  "+T("Fetch Free Models"), "fetch_free", 0, false, s)
+			y += s(38)
+		}
 		maxListY := rc.B - pad - s(46)
-		for i, name := range a.st.Models {
+		startIdx := m.scrollY / maxInt(1, s(52))
+		if startIdx < 0 {
+			startIdx = 0
+		}
+		if startIdx >= len(a.st.Models) {
+			startIdx = maxInt(0, len(a.st.Models)-1)
+		}
+		for i := startIdx; i < len(a.st.Models); i++ {
 			if y+s(46) > maxListY {
 				break
 			}
@@ -659,7 +768,7 @@ func (a *linGUIApp) openModelsModal() {
 			if cur.Model == i {
 				sub = T("✓ Selected · ") + sub
 			}
-			a.drawModalListItem(m, img, linRect{rc.L + pad, y, rc.R - pad, y + s(46)}, name, sub, "pick", i, cur.Model == i, s)
+			a.drawModalListItem(m, img, linRect{rc.L + pad, y, rc.R - pad, y + s(46)}, a.st.Models[i], sub, "pick", i, cur.Model == i, s)
 			y += s(52)
 		}
 		by := rc.B - pad - s(34)
@@ -672,6 +781,10 @@ func (a *linGUIApp) openModelsModal() {
 		switch action {
 		case "close":
 			a.modal = nil
+		case "fetch_gem":
+			a.fetchGeminiModelsAsync(false)
+		case "fetch_free":
+			a.fetchFreeModelsAsync(false)
 		case "pick":
 			if idx >= 0 && idx < len(a.st.ModelIDs) {
 				a.st.current().Model = idx

@@ -74,11 +74,12 @@ type uiState struct {
 	Zoom     int
 	MaxSteps int
 	Sidebar  bool
-	CWD      string
-	Ready    bool
-	Working  bool
-	Status   string
-	Lang     string
+	CWD         string
+	Ready       bool
+	GeminiReady bool
+	Working     bool
+	Status      string
+	Lang        string
 }
 
 func newSessionID() string {
@@ -327,6 +328,70 @@ func (st *uiState) ensureModel(id string) int {
 	st.Models = append(st.Models, id)
 	st.ModelIDs = append(st.ModelIDs, id)
 	return len(st.ModelIDs) - 1
+}
+
+func (st *uiState) mergeGeminiModels(list []geminiModelItem) int {
+	added := 0
+	for _, gm := range list {
+		id := strings.TrimSpace(gm.ID)
+		if id == "" {
+			continue
+		}
+		found := false
+		for i, existing := range st.ModelIDs {
+			if strings.EqualFold(existing, id) {
+				if gm.Name != "" {
+					st.Models[i] = gm.Name
+				}
+				found = true
+				break
+			}
+		}
+		if !found {
+			name := gm.Name
+			if name == "" {
+				name = id
+			}
+			st.Models = append(st.Models, name)
+			st.ModelIDs = append(st.ModelIDs, id)
+			added++
+		}
+	}
+	return added
+}
+
+func (st *uiState) activeModelID() string {
+	cur := st.current()
+	if cur != nil && cur.Model >= 0 && cur.Model < len(st.ModelIDs) {
+		return st.ModelIDs[cur.Model]
+	}
+	return ""
+}
+
+func (st *uiState) activeProviderName() string {
+	id := st.activeModelID()
+	if isGeminiModel(id) {
+		return "Gemini"
+	}
+	if isFreeOpenCodeModel(id) {
+		return "OpenCode Free"
+	}
+	return "OpenCode Go"
+}
+
+func (st *uiState) activeProviderReady() bool {
+	id := st.activeModelID()
+	if isGeminiModel(id) {
+		return st.GeminiReady
+	}
+	if isFreeOpenCodeModel(id) {
+		return true
+	}
+	return st.Ready
+}
+
+func (st *uiState) anyProviderReady() bool {
+	return st.Ready || st.GeminiReady
 }
 
 func (st *uiState) fresh() {
