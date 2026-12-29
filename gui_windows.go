@@ -1521,7 +1521,7 @@ func (a *guiApp) submitInput() {
 				}
 			}
 			res.calls = calls
-			res.reply = next[len(next)-1].Content
+			res.reply = formatAssistantReply(next[len(next)-1])
 		}
 		a.mu.Lock()
 		a.doneRes = res

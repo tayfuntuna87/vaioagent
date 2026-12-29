@@ -718,12 +718,17 @@ func (a *linGUIApp) openToolsModal() {
 func (a *linGUIApp) openModelsModal() {
 	s := a.st.scale
 	ed := newLinTextEdit("", false, false, T("Custom model ID…"))
+	edName := newLinTextEdit("", false, false, "Display name (e.g. Qwen4 Local)")
+	edAddr := newLinTextEdit("", false, false, "127.0.0.1:1235 or http://host:port/v1")
+	edLocalID := newLinTextEdit("", false, false, "Model ID (optional)")
+	edLocalKey := newLinTextEdit("", true, false, "API key (optional)")
+	statusMsg := ""
 	m := &linModal{
 		title:     T("Select model"),
-		w:         s(480),
-		h:         s(410),
+		w:         s(600),
+		h:         s(620),
 		kind:      "models",
-		edits:     []*linTextEdit{ed},
+		edits:     []*linTextEdit{ed, edName, edAddr, edLocalID, edLocalKey},
 		focusEdit: 0,
 	}
 	useCustom := func() {
@@ -738,7 +743,29 @@ func (a *linGUIApp) openModelsModal() {
 		a.saveSessions()
 		a.modal = nil
 	}
-	m.submitFn = func(m *linModal) { useCustom() }
+	m.submitFn = func(m *linModal) {
+		if m.focusEdit >= 1 {
+			cm := customModel{
+				Name:    strings.TrimSpace(edName.String()),
+				BaseURL: strings.TrimSpace(edAddr.String()),
+				ModelID: strings.TrimSpace(edLocalID.String()),
+				APIKey:  strings.TrimSpace(edLocalKey.String()),
+			}
+			idx, err := a.st.addCustomModel(cm)
+			if err != nil {
+				statusMsg = err.Error()
+				return
+			}
+			a.st.current().Model = idx
+			a.cfg.Model = a.st.ModelIDs[idx]
+			a.savePrefs()
+			a.saveSessions()
+			a.showToast("Added local model: " + a.st.Models[idx])
+			a.modal = nil
+			return
+		}
+		useCustom()
+	}
 	m.paintFn = func(m *linModal, img *image.RGBA, rc linRect, s func(int) int) {
 		pad := s(16)
 		y := rc.T + pad
@@ -752,8 +779,11 @@ func (a *linGUIApp) openModelsModal() {
 			a.drawModalBtn(m, img, linRect{rc.L + pad, y, rc.R - pad, y + s(30)}, "↻  "+T("Fetch Free Models"), "fetch_free", 0, false, s)
 			y += s(38)
 		}
-		maxListY := rc.B - pad - s(46)
-		startIdx := m.scrollY / maxInt(1, s(52))
+		localCardH := s(222)
+		localCardTop := rc.B - pad - localCardH
+		customRowY := localCardTop - s(40)
+		maxListY := customRowY - s(8)
+		startIdx := m.scrollY / maxInt(1, s(50))
 		if startIdx < 0 {
 			startIdx = 0
 		}
@@ -761,21 +791,61 @@ func (a *linGUIApp) openModelsModal() {
 			startIdx = maxInt(0, len(a.st.Models)-1)
 		}
 		for i := startIdx; i < len(a.st.Models); i++ {
-			if y+s(46) > maxListY {
+			if y+s(44) > maxListY {
 				break
 			}
-			sub := a.st.ModelIDs[i]
+			id := a.st.ModelIDs[i]
+			cm, isLocal := findCustomModel(id)
+			sub := id
+			if isLocal {
+				sub = "LOCAL · " + cm.BaseURL + " · " + id
+			}
 			if cur.Model == i {
 				sub = T("✓ Selected · ") + sub
 			}
-			a.drawModalListItem(m, img, linRect{rc.L + pad, y, rc.R - pad, y + s(46)}, a.st.Models[i], sub, "pick", i, cur.Model == i, s)
-			y += s(52)
+			if isLocal {
+				delW := s(54)
+				a.drawModalListItem(m, img, linRect{rc.L + pad, y, rc.R - pad - delW - s(6), y + s(44)}, a.st.Models[i], sub, "pick", i, cur.Model == i, s)
+				a.drawModalBtn(m, img, linRect{rc.R - pad - delW, y + s(6), rc.R - pad, y + s(38)}, T("Del"), "del_local", i, false, s)
+			} else {
+				a.drawModalListItem(m, img, linRect{rc.L + pad, y, rc.R - pad, y + s(44)}, a.st.Models[i], sub, "pick", i, cur.Model == i, s)
+			}
+			y += s(50)
 		}
-		by := rc.B - pad - s(34)
-		useRC := linRect{rc.R - pad - s(80), by, rc.R - pad, by + s(34)}
-		ed.rc = linRect{rc.L + pad, by, useRC.L - s(8), by + s(34)}
+
+		useRC := linRect{rc.R - pad - s(80), customRowY, rc.R - pad, customRowY + s(32)}
+		ed.rc = linRect{rc.L + pad, customRowY, useRC.L - s(8), customRowY + s(32)}
 		ed.draw(img, a.fonts.body, m.focusEdit == 0, a.caretOn, true)
 		a.drawModalBtn(m, img, useRC, T("Use"), "custom", 0, true, s)
+
+		// Local / custom OpenAI-compatible server card with explicit visible labels above every input box
+		card := linRect{rc.L + pad, localCardTop, rc.R - pad, rc.B - pad}
+		lDrawRoundBox(img, card, s(10), lColBg, lColLine)
+		lDrawStr(img, a.fonts.bold, lColPurple, "Local / Custom LLM Server (OpenAI-compatible)", linRect{card.L + s(10), card.T + s(8), card.R - s(10), card.T + s(26)}, alignLeft, true)
+		half := (card.W() - s(28)) / 2
+		lx := card.L + s(10)
+		rx := lx + half + s(8)
+		lDrawStr(img, a.fonts.small, lColText, "Display name (e.g. Qwen4 Local)", linRect{lx, card.T + s(30), lx + half, card.T + s(48)}, alignLeft, true)
+		lDrawStr(img, a.fonts.small, lColText, "Server IP:Port (e.g. 127.0.0.1:1235)", linRect{rx, card.T + s(30), rx + half, card.T + s(48)}, alignLeft, true)
+		edName.rc = linRect{lx, card.T + s(50), lx + half, card.T + s(78)}
+		edAddr.rc = linRect{rx, card.T + s(50), rx + half, card.T + s(78)}
+		lDrawStr(img, a.fonts.small, lColText, "Model ID (optional, auto-detected)", linRect{lx, card.T + s(86), lx + half, card.T + s(104)}, alignLeft, true)
+		lDrawStr(img, a.fonts.small, lColText, "API key (optional, leave empty)", linRect{rx, card.T + s(86), rx + half, card.T + s(104)}, alignLeft, true)
+		edLocalID.rc = linRect{lx, card.T + s(106), lx + half, card.T + s(134)}
+		edLocalKey.rc = linRect{rx, card.T + s(106), rx + half, card.T + s(134)}
+		edName.draw(img, a.fonts.small, m.focusEdit == 1, a.caretOn, true)
+		edAddr.draw(img, a.fonts.small, m.focusEdit == 2, a.caretOn, true)
+		edLocalID.draw(img, a.fonts.small, m.focusEdit == 3, a.caretOn, true)
+		edLocalKey.draw(img, a.fonts.small, m.focusEdit == 4, a.caretOn, true)
+
+		btnY := card.T + s(144)
+		a.drawModalBtn(m, img, linRect{lx, btnY, lx + s(134), btnY + s(30)}, "Detect model", "detect_local", 0, false, s)
+		a.drawModalBtn(m, img, linRect{lx + s(142), btnY, lx + s(294), btnY + s(30)}, "Add & select", "add_local", 0, true, s)
+		hint := "Tip: Start your local server first, type 127.0.0.1:1235, click Detect model, then Add & select."
+		if statusMsg != "" {
+			hint = statusMsg
+		}
+		lDrawStr(img, a.fonts.small, lColDim, hint, linRect{lx, btnY + s(36), card.R - s(10), card.B - s(6)}, alignLeft, true)
 	}
 	m.clickFn = func(m *linModal, action string, idx int) {
 		switch action {
@@ -795,6 +865,48 @@ func (a *linGUIApp) openModelsModal() {
 			}
 		case "custom":
 			useCustom()
+		case "del_local":
+			if idx >= 0 && idx < len(a.st.ModelIDs) {
+				if a.st.removeCustomModel(a.st.ModelIDs[idx]) {
+					a.savePrefs()
+					a.saveSessions()
+					statusMsg = "Local model removed."
+				}
+			}
+		case "detect_local":
+			models, normURL, err := fetchLocalServerModels(edAddr.String(), edLocalKey.String())
+			if err != nil {
+				statusMsg = err.Error()
+				return
+			}
+			edAddr.SetText(normURL)
+			if len(models) > 0 {
+				edLocalID.SetText(models[0])
+				if strings.TrimSpace(edName.String()) == "" {
+					edName.SetText(models[0])
+				}
+				statusMsg = "Detected: " + strings.Join(models, ", ")
+			} else {
+				statusMsg = "Connected to " + normURL + " (no models returned)."
+			}
+		case "add_local":
+			cm := customModel{
+				Name:    strings.TrimSpace(edName.String()),
+				BaseURL: strings.TrimSpace(edAddr.String()),
+				ModelID: strings.TrimSpace(edLocalID.String()),
+				APIKey:  strings.TrimSpace(edLocalKey.String()),
+			}
+			mi, err := a.st.addCustomModel(cm)
+			if err != nil {
+				statusMsg = err.Error()
+				return
+			}
+			a.st.current().Model = mi
+			a.cfg.Model = a.st.ModelIDs[mi]
+			a.savePrefs()
+			a.saveSessions()
+			a.showToast("Added local model: " + a.st.Models[mi])
+			a.modal = nil
 		}
 	}
 	a.modal = m

@@ -91,11 +91,14 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 		Active                                          int
 		MaxSteps                                        int
 		Prefs                                           *uiPrefs
+		Local                                           *customModel
+		BaseURL                                         string
 	}
 	sessPath, _ := uiSessionsPath()
 	prefsPath, _ := uiPrefsPath()
 	disk := loadWebSessions(sessPath)
 	prefs := loadUIPrefs(prefsPath)
+	setCustomModels(prefs.CustomModels)
 	if prefs.MaxSteps < 10 || prefs.MaxSteps > 200 {
 		prefs.MaxSteps = defaultMaxSteps
 	}
@@ -157,12 +160,77 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 				if p.MaxSteps < 10 || p.MaxSteps > 200 {
 					p.MaxSteps = defaultMaxSteps
 				}
+				p.CustomModels = prefs.CustomModels
 				prefs = p
 				if prefsPath != "" {
 					_ = saveUIPrefs(prefsPath, prefs)
 				}
 			}
 			answer(true)
+		case "local_models":
+			answer(map[string]any{"models": prefs.CustomModels})
+		case "detect_local_model":
+			models, normURL, err := fetchLocalServerModels(x.BaseURL, x.Key)
+			if err != nil {
+				http.Error(w, err.Error(), 502)
+				return
+			}
+			answer(map[string]any{"models": models, "base_url": normURL})
+		case "add_local_model":
+			if x.Local == nil {
+				http.Error(w, "Missing local model config.", 400)
+				return
+			}
+			cm := *x.Local
+			normURL, err := normalizeLocalBaseURL(cm.BaseURL)
+			if err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			cm.BaseURL = normURL
+			cm.Name = strings.TrimSpace(cm.Name)
+			cm.ModelID = strings.TrimSpace(cm.ModelID)
+			cm.APIKey = strings.TrimSpace(cm.APIKey)
+			if cm.ModelID == "" {
+				if cm.Name != "" {
+					cm.ModelID = sanitizeLocalModelID(cm.Name)
+				} else {
+					cm.ModelID = "local-model"
+				}
+			}
+			if cm.Name == "" {
+				cm.Name = cm.ModelID
+			}
+			updated := false
+			for i, ex := range prefs.CustomModels {
+				if strings.EqualFold(ex.ModelID, cm.ModelID) {
+					prefs.CustomModels[i] = cm
+					updated = true
+					break
+				}
+			}
+			if !updated {
+				prefs.CustomModels = append(prefs.CustomModels, cm)
+			}
+			setCustomModels(prefs.CustomModels)
+			if prefsPath != "" {
+				_ = saveUIPrefs(prefsPath, prefs)
+			}
+			answer(map[string]any{"model": cm, "models": prefs.CustomModels})
+		case "del_local_model":
+			id := strings.TrimSpace(x.Model)
+			var next []customModel
+			for _, ex := range prefs.CustomModels {
+				if !strings.EqualFold(ex.ModelID, id) {
+					next = append(next, ex)
+				}
+			}
+			prefs.CustomModels = next
+			setCustomModels(prefs.CustomModels)
+			if prefsPath != "" {
+				_ = saveUIPrefs(prefsPath, prefs)
+			}
+			answer(map[string]any{"models": prefs.CustomModels})
 		case "set_cwd":
 			dir := strings.TrimSpace(x.CWD)
 			if dir == "" {
@@ -255,11 +323,12 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 			if x.Model != "" {
 				c.Model = x.Model
 			}
-			if isGeminiModel(c.Model) && c.GeminiKey == "" {
+			_, isLocal := findCustomModel(c.Model)
+			if !isLocal && isGeminiModel(c.Model) && c.GeminiKey == "" {
 				http.Error(w, "Gemini API key missing.", 400)
 				return
 			}
-			if !isGeminiModel(c.Model) && !isFreeOpenCodeModel(c.Model) && c.Key == "" {
+			if !isLocal && !isGeminiModel(c.Model) && !isFreeOpenCodeModel(c.Model) && c.Key == "" {
 				http.Error(w, "Key or message missing.", 400)
 				return
 			}
@@ -293,7 +362,7 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 					calls = append(calls, a.Function.Name)
 				}
 			}
-			answer(map[string]any{"reply": next[len(next)-1].Content, "calls": calls})
+			answer(map[string]any{"reply": formatAssistantReply(next[len(next)-1]), "calls": calls})
 		default:
 			http.Error(w, "Unknown action", 404)
 		}

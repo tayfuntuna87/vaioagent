@@ -140,11 +140,22 @@ func complete(c config, h []message) (message, error) {
 		payload["tools"] = defs
 	}
 	body, _ := json.Marshal(payload)
-	useGemini := isGeminiModel(c.Model)
-	useFree := !useGemini && isFreeOpenCodeModel(c.Model)
+	customCfg, useCustom := findCustomModel(c.Model)
+	useGemini := !useCustom && isGeminiModel(c.Model)
+	useFree := !useCustom && !useGemini && isFreeOpenCodeModel(c.Model)
 	endpoint := strings.TrimRight(c.URL, "/") + "/chat/completions"
 	authKey := c.Key
-	if useGemini {
+	httpCli := client
+	if useCustom {
+		endpoint = strings.TrimRight(customCfg.BaseURL, "/") + "/chat/completions"
+		payload["model"] = customCfg.ModelID
+		body, _ = json.Marshal(payload)
+		authKey = customCfg.APIKey
+		if authKey == "" {
+			authKey = "local"
+		}
+		httpCli = localClient
+	} else if useGemini {
 		endpoint = geminiOpenAIBase + "/chat/completions"
 		authKey = c.GeminiKey
 		if authKey == "" {
@@ -169,12 +180,12 @@ func complete(c config, h []message) (message, error) {
 			return message{}, reqErr
 		}
 		r.Header.Set("User-Agent", "vaio-agent/1.0")
-		if !useGemini {
+		if !useGemini && !useCustom {
 			r.Header.Set("x-opencode-session", sessionID)
 		}
 		r.Header.Set("Authorization", "Bearer "+authKey)
 		r.Header.Set("Content-Type", "application/json")
-		res, err = client.Do(r)
+		res, err = httpCli.Do(r)
 		if err != nil {
 			return message{}, fmt.Errorf("ağ, TLS veya zaman aşımı hatası: %w", err)
 		}
@@ -211,7 +222,7 @@ func complete(c config, h []message) (message, error) {
 	}
 	m := out.Choices[0].Message
 	m.Role = "assistant"
-	if m.Content == "" && len(m.Calls) == 0 {
+	if m.Content == "" && m.Reason == "" && len(m.Calls) == 0 {
 		return message{}, fmt.Errorf("boş yanıt")
 	}
 	return m, nil
