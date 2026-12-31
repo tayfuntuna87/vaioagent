@@ -16,10 +16,11 @@ import (
 )
 
 type config struct {
-	Key       string `json:"api_key,omitempty"`
-	GeminiKey string `json:"gemini_api_key,omitempty"`
-	URL       string `json:"base_url"`
-	Model     string `json:"model"`
+	Key          string `json:"api_key,omitempty"`
+	GeminiKey    string `json:"gemini_api_key,omitempty"`
+	SyntheticKey string `json:"synthetic_api_key,omitempty"`
+	URL          string `json:"base_url"`
+	Model        string `json:"model"`
 }
 type call struct {
 	ID       string `json:"id"`
@@ -71,7 +72,7 @@ func setup(web bool) (config, error) {
 	}
 	original := disk
 	c := disk
-	for k, p := range map[string]*string{"OPENCODE_API_KEY": &c.Key, "GEMINI_API_KEY": &c.GeminiKey, "OPENCODE_BASE_URL": &c.URL, "OPENCODE_MODEL": &c.Model} {
+	for k, p := range map[string]*string{"OPENCODE_API_KEY": &c.Key, "GEMINI_API_KEY": &c.GeminiKey, "SYNTHETIC_API_KEY": &c.SyntheticKey, "OPENCODE_BASE_URL": &c.URL, "OPENCODE_MODEL": &c.Model} {
 		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
 			*p = v
 		}
@@ -79,6 +80,11 @@ func setup(web bool) (config, error) {
 	if c.GeminiKey == "" {
 		if gk := loadGeminiKey(); gk != "" {
 			c.GeminiKey = gk
+		}
+	}
+	if c.SyntheticKey == "" {
+		if sk := loadSyntheticKey(); sk != "" {
+			c.SyntheticKey = sk
 		}
 	}
 	if c.URL == "" {
@@ -140,11 +146,31 @@ func complete(c config, h []message) (message, error) {
 		payload["tools"] = defs
 	}
 	body, _ := json.Marshal(payload)
-	useGemini := isGeminiModel(c.Model)
-	useFree := !useGemini && isFreeOpenCodeModel(c.Model)
+	customCfg, useCustom := findCustomModel(c.Model)
+	useSynthetic := !useCustom && isSyntheticModel(c.Model)
+	useGemini := !useCustom && !useSynthetic && isGeminiModel(c.Model)
+	useFree := !useCustom && !useSynthetic && !useGemini && isFreeOpenCodeModel(c.Model)
 	endpoint := strings.TrimRight(c.URL, "/") + "/chat/completions"
 	authKey := c.Key
-	if useGemini {
+	httpCli := client
+	if useCustom {
+		endpoint = strings.TrimRight(customCfg.BaseURL, "/") + "/chat/completions"
+		payload["model"] = customCfg.ModelID
+		body, _ = json.Marshal(payload)
+		authKey = customCfg.APIKey
+		if authKey == "" {
+			authKey = "local"
+		}
+		httpCli = localClient
+	} else if useSynthetic {
+		endpoint = syntheticOpenAIBase + "/chat/completions"
+		payload["model"] = syntheticAPIModelID(c.Model)
+		body, _ = json.Marshal(payload)
+		authKey = c.SyntheticKey
+		if authKey == "" {
+			return message{}, fmt.Errorf("Synthetic API key missing")
+		}
+	} else if useGemini {
 		endpoint = geminiOpenAIBase + "/chat/completions"
 		authKey = c.GeminiKey
 		if authKey == "" {
@@ -169,12 +195,12 @@ func complete(c config, h []message) (message, error) {
 			return message{}, reqErr
 		}
 		r.Header.Set("User-Agent", "vaio-agent/1.0")
-		if !useGemini {
+		if !useGemini && !useCustom && !useSynthetic {
 			r.Header.Set("x-opencode-session", sessionID)
 		}
 		r.Header.Set("Authorization", "Bearer "+authKey)
 		r.Header.Set("Content-Type", "application/json")
-		res, err = client.Do(r)
+		res, err = httpCli.Do(r)
 		if err != nil {
 			return message{}, fmt.Errorf("ağ, TLS veya zaman aşımı hatası: %w", err)
 		}
@@ -211,7 +237,7 @@ func complete(c config, h []message) (message, error) {
 	}
 	m := out.Choices[0].Message
 	m.Role = "assistant"
-	if m.Content == "" && len(m.Calls) == 0 {
+	if m.Content == "" && m.Reason == "" && len(m.Calls) == 0 {
 		return message{}, fmt.Errorf("boş yanıt")
 	}
 	return m, nil

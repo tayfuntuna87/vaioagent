@@ -53,34 +53,37 @@ type uiJob struct {
 }
 
 type uiPrefs struct {
-	Zoom     int      `json:"zoom"`
-	Sidebar  bool     `json:"sidebar"`
-	MaxSteps int      `json:"max_steps,omitempty"`
-	Model    string   `json:"model,omitempty"`
-	Memory   string   `json:"memory,omitempty"`
-	Disabled []string `json:"disabled,omitempty"`
-	Jobs     []uiJob  `json:"jobs,omitempty"`
-	Lang     string   `json:"lang,omitempty"`
+	Zoom         int           `json:"zoom"`
+	Sidebar      bool          `json:"sidebar"`
+	MaxSteps     int           `json:"max_steps,omitempty"`
+	Model        string        `json:"model,omitempty"`
+	Memory       string        `json:"memory,omitempty"`
+	Disabled     []string      `json:"disabled,omitempty"`
+	Jobs         []uiJob       `json:"jobs,omitempty"`
+	Lang         string        `json:"lang,omitempty"`
+	CustomModels []customModel `json:"custom_models,omitempty"`
 }
 
 type uiState struct {
-	Items    []*uiSession
-	Tabs     []int
-	Active   int
-	Models   []string
-	ModelIDs []string
-	Disabled map[string]bool
-	Memory   string
-	Jobs     []uiJob
-	Zoom     int
-	MaxSteps int
-	Sidebar  bool
-	CWD         string
-	Ready       bool
-	GeminiReady bool
-	Working     bool
-	Status      string
-	Lang        string
+	Items        []*uiSession
+	Tabs         []int
+	Active       int
+	Models       []string
+	ModelIDs     []string
+	CustomModels []customModel
+	Disabled     map[string]bool
+	Memory       string
+	Jobs         []uiJob
+	Zoom         int
+	MaxSteps     int
+	Sidebar      bool
+	CWD          string
+	Ready          bool
+	GeminiReady    bool
+	SyntheticReady bool
+	Working        bool
+	Status       string
+	Lang         string
 }
 
 func newSessionID() string {
@@ -231,8 +234,37 @@ func saveUIPrefs(path string, p uiPrefs) error {
 }
 
 func newUIState(cwd, model string, prefs uiPrefs) *uiState {
-	models := []string{"Kimi K3", "DeepSeek V4.1 Flash", "GLM 5.3", "Qwen 3.8 Max"}
-	ids := []string{"kimi-k3", "deepseek-v4.1-flash", "glm-5.3", "qwen3.8-max"}
+	var models []string
+	var ids []string
+	setCustomModels(prefs.CustomModels)
+	// Always place user-defined local/custom models FIRST so they are never pushed off-screen.
+	for _, cm := range prefs.CustomModels {
+		id := strings.TrimSpace(cm.ModelID)
+		if id == "" {
+			continue
+		}
+		name := strings.TrimSpace(cm.Name)
+		if name == "" {
+			name = id
+		}
+		models = append(models, name)
+		ids = append(ids, id)
+	}
+	builtInNames := []string{"Kimi K3", "DeepSeek V4.1 Flash", "GLM 5.3", "Qwen 3.8 Max"}
+	builtInIDs := []string{"kimi-k3", "deepseek-v4.1-flash", "glm-5.3", "qwen3.8-max"}
+	for i, bid := range builtInIDs {
+		dup := false
+		for _, existing := range ids {
+			if strings.EqualFold(existing, bid) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			models = append(models, builtInNames[i])
+			ids = append(ids, bid)
+		}
+	}
 	if prefs.Model != "" {
 		model = prefs.Model
 	}
@@ -265,18 +297,19 @@ func newUIState(cwd, model string, prefs uiPrefs) *uiState {
 	}
 	s := newEmptySession(idx)
 	return &uiState{
-		Items:    []*uiSession{s},
-		Tabs:     []int{0},
-		Active:   0,
-		Models:   models,
-		ModelIDs: ids,
-		Disabled: dis,
-		Memory:   prefs.Memory,
-		Jobs:     append([]uiJob(nil), prefs.Jobs...),
-		Zoom:     zoom,
-		MaxSteps: maxSteps,
-		Sidebar:  prefs.Sidebar,
-		CWD:      cwd,
+		Items:        []*uiSession{s},
+		Tabs:         []int{0},
+		Active:       0,
+		Models:       models,
+		ModelIDs:     ids,
+		CustomModels: append([]customModel(nil), prefs.CustomModels...),
+		Disabled:     dis,
+		Memory:       prefs.Memory,
+		Jobs:         append([]uiJob(nil), prefs.Jobs...),
+		Zoom:         zoom,
+		MaxSteps:     maxSteps,
+		Sidebar:      prefs.Sidebar,
+		CWD:          cwd,
 	}
 }
 
@@ -292,14 +325,15 @@ func (st *uiState) prefs() uiPrefs {
 		model = st.ModelIDs[cur.Model]
 	}
 	return uiPrefs{
-		Zoom:     st.Zoom,
-		Sidebar:  st.Sidebar,
-		MaxSteps: st.MaxSteps,
-		Model:    model,
-		Memory:   st.Memory,
-		Disabled: dis,
-		Jobs:     append([]uiJob(nil), st.Jobs...),
-		Lang:     curLang,
+		Zoom:         st.Zoom,
+		Sidebar:      st.Sidebar,
+		MaxSteps:     st.MaxSteps,
+		Model:        model,
+		Memory:       st.Memory,
+		Disabled:     dis,
+		Jobs:         append([]uiJob(nil), st.Jobs...),
+		Lang:         curLang,
+		CustomModels: append([]customModel(nil), st.CustomModels...),
 	}
 }
 
@@ -361,6 +395,80 @@ func (st *uiState) mergeGeminiModels(list []geminiModelItem) int {
 	return added
 }
 
+func (st *uiState) addCustomModel(cm customModel) (int, error) {
+	normURL, err := normalizeLocalBaseURL(cm.BaseURL)
+	if err != nil {
+		return -1, err
+	}
+	cm.BaseURL = normURL
+	cm.Name = strings.TrimSpace(cm.Name)
+	cm.ModelID = strings.TrimSpace(cm.ModelID)
+	cm.APIKey = strings.TrimSpace(cm.APIKey)
+	if cm.ModelID == "" {
+		if cm.Name != "" {
+			cm.ModelID = sanitizeLocalModelID(cm.Name)
+		} else {
+			cm.ModelID = "local-model"
+		}
+	}
+	if cm.Name == "" {
+		cm.Name = cm.ModelID
+	}
+	updated := false
+	for i, existing := range st.CustomModels {
+		if strings.EqualFold(existing.ModelID, cm.ModelID) {
+			st.CustomModels[i] = cm
+			updated = true
+			break
+		}
+	}
+	if !updated {
+		st.CustomModels = append(st.CustomModels, cm)
+	}
+	setCustomModels(st.CustomModels)
+	for i, id := range st.ModelIDs {
+		if strings.EqualFold(id, cm.ModelID) {
+			st.Models[i] = cm.Name
+			st.ModelIDs[i] = cm.ModelID
+			return i, nil
+		}
+	}
+	st.Models = append(st.Models, cm.Name)
+	st.ModelIDs = append(st.ModelIDs, cm.ModelID)
+	return len(st.ModelIDs) - 1, nil
+}
+
+func (st *uiState) removeCustomModel(modelID string) bool {
+	id := strings.TrimSpace(modelID)
+	idx := -1
+	for i, cm := range st.CustomModels {
+		if strings.EqualFold(cm.ModelID, id) {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return false
+	}
+	st.CustomModels = append(st.CustomModels[:idx], st.CustomModels[idx+1:]...)
+	setCustomModels(st.CustomModels)
+	for i, mid := range st.ModelIDs {
+		if strings.EqualFold(mid, id) {
+			st.ModelIDs = append(st.ModelIDs[:i], st.ModelIDs[i+1:]...)
+			st.Models = append(st.Models[:i], st.Models[i+1:]...)
+			for _, sess := range st.Items {
+				if sess.Model == i {
+					sess.Model = 0
+				} else if sess.Model > i {
+					sess.Model--
+				}
+			}
+			break
+		}
+	}
+	return true
+}
+
 func (st *uiState) activeModelID() string {
 	cur := st.current()
 	if cur != nil && cur.Model >= 0 && cur.Model < len(st.ModelIDs) {
@@ -369,8 +477,13 @@ func (st *uiState) activeModelID() string {
 	return ""
 }
 
-func (st *uiState) activeProviderName() string {
-	id := st.activeModelID()
+func modelProviderLabel(id string) string {
+	if _, ok := findCustomModel(id); ok {
+		return "Local LLM"
+	}
+	if isSyntheticModel(id) {
+		return "Synthetic"
+	}
 	if isGeminiModel(id) {
 		return "Gemini"
 	}
@@ -380,8 +493,18 @@ func (st *uiState) activeProviderName() string {
 	return "OpenCode Go"
 }
 
+func (st *uiState) activeProviderName() string {
+	return modelProviderLabel(st.activeModelID())
+}
+
 func (st *uiState) activeProviderReady() bool {
 	id := st.activeModelID()
+	if _, ok := findCustomModel(id); ok {
+		return true
+	}
+	if isSyntheticModel(id) {
+		return st.SyntheticReady
+	}
 	if isGeminiModel(id) {
 		return st.GeminiReady
 	}
@@ -392,7 +515,7 @@ func (st *uiState) activeProviderReady() bool {
 }
 
 func (st *uiState) anyProviderReady() bool {
-	return st.Ready || st.GeminiReady
+	return st.Ready || st.GeminiReady || st.SyntheticReady || len(st.CustomModels) > 0
 }
 
 func (st *uiState) fresh() {
