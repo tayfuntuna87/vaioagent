@@ -23,6 +23,50 @@ import java.util.concurrent.TimeUnit;
 
 public final class AgentEngine {
     private static final Map<String, String> FREE_ENDPOINTS = new ConcurrentHashMap<>();
+    private static final Map<String, String> SYNTHETIC_API_IDS = new ConcurrentHashMap<>();
+
+    public static String syntheticApiModelId(String id) {
+        if (id == null) return "";
+        String trimmed = id.trim();
+        String low = trimmed.toLowerCase();
+        String mapped = SYNTHETIC_API_IDS.get(low);
+        if (mapped != null && !mapped.isEmpty()) return mapped;
+        if (low.startsWith("synthetic/")) return trimmed.substring("synthetic/".length());
+        return trimmed;
+    }
+
+    public static List<String[]> fetchSyntheticModels(String synKey) throws Exception {
+        if (synKey == null || synKey.trim().isEmpty()) {
+            throw new Exception("Synthetic API key missing");
+        }
+        HttpURLConnection conn = (HttpURLConnection) new URL(VaioState.SYNTHETIC_MODELS_API).openConnection();
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(20000);
+        conn.setRequestProperty("Authorization", "Bearer " + synKey.trim());
+        int code = conn.getResponseCode();
+        if (code != 200) throw new Exception("HTTP " + code);
+        String raw = readAll(conn.getInputStream(), 4 * 1024 * 1024);
+        JSONObject root = new JSONObject(raw);
+        JSONArray arr = root.optJSONArray("data");
+        List<String[]> out = new ArrayList<>();
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject m = arr.optJSONObject(i);
+                if (m == null) continue;
+                String apiId = m.optString("id", "").trim();
+                if (apiId.isEmpty() || apiId.toLowerCase().contains("embedding")) continue;
+                String low = apiId.toLowerCase();
+                String internalId = (low.startsWith("syn:") || low.startsWith("synthetic/")) ? apiId : ("synthetic/" + apiId);
+                SYNTHETIC_API_IDS.put(internalId.toLowerCase(), apiId);
+                String name = m.optString("name", apiId).trim();
+                if (name.isEmpty()) name = apiId;
+                out.add(new String[]{internalId, name});
+            }
+        }
+        Collections.sort(out, (a, b) -> a[1].compareTo(b[1]));
+        return out;
+    }
 
     public static boolean isFreeOpenCodeModel(String id) {
         if (id == null) return false;
@@ -152,6 +196,7 @@ public final class AgentEngine {
     public static TurnResult runTurn(
             String apiKey,
             String geminiKey,
+            String syntheticKey,
             String model,
             String sessionId,
             String cwd,
@@ -167,7 +212,7 @@ public final class AgentEngine {
         try {
             int n = 0;
             while (true) {
-                JSONObject msg = complete(apiKey, geminiKey, model, sessionId, history, disabledTools, false);
+                JSONObject msg = complete(apiKey, geminiKey, syntheticKey, model, sessionId, history, disabledTools, false);
                 JSONArray toolCalls = msg.optJSONArray("tool_calls");
                 if (toolCalls == null || toolCalls.length() == 0) {
                     history.put(msg);
@@ -182,7 +227,7 @@ public final class AgentEngine {
                     u.put("role", "user");
                     u.put("content", "Tool step limit (" + maxSteps + ") reached. Provide a concise, clear summary of everything you gathered so far.");
                     summaryReq.put(u);
-                    JSONObject finalMsg = complete(apiKey, geminiKey, model, sessionId, summaryReq, disabledTools, true);
+                    JSONObject finalMsg = complete(apiKey, geminiKey, syntheticKey, model, sessionId, summaryReq, disabledTools, true);
                     finalMsg.remove("tool_calls");
                     history.put(finalMsg);
                     res.history = history;
@@ -255,25 +300,32 @@ public final class AgentEngine {
     private static JSONObject complete(
             String apiKey,
             String geminiKey,
+            String syntheticKey,
             String model,
             String sessionId,
             JSONArray messages,
             Set<String> disabled,
             boolean noTools
     ) throws Exception {
+        boolean useSynthetic = VaioState.isSyntheticModel(model);
+        boolean useGemini = !useSynthetic && VaioState.isGeminiModel(model);
+        boolean useFree = !useSynthetic && !useGemini && isFreeOpenCodeModel(model);
+
         JSONObject payload = new JSONObject();
-        payload.put("model", model);
+        payload.put("model", useSynthetic ? syntheticApiModelId(model) : model);
         payload.put("messages", messages);
         if (!noTools) {
             JSONArray defs = buildToolDefs(disabled);
             if (defs.length() > 0) payload.put("tools", defs);
         }
 
-        boolean useGemini = VaioState.isGeminiModel(model);
-        boolean useFree = !useGemini && isFreeOpenCodeModel(model);
         String endpoint = VaioState.API_BASE + "/chat/completions";
         String authKey = apiKey != null ? apiKey.trim() : "";
-        if (useGemini) {
+        if (useSynthetic) {
+            endpoint = VaioState.SYNTHETIC_OPENAI_BASE + "/chat/completions";
+            authKey = syntheticKey != null ? syntheticKey.trim() : "";
+            if (authKey.isEmpty()) throw new Exception("Synthetic API key missing");
+        } else if (useGemini) {
             endpoint = VaioState.GEMINI_OPENAI_BASE + "/chat/completions";
             authKey = geminiKey != null ? geminiKey.trim() : "";
             if (authKey.isEmpty()) throw new Exception("Gemini API key missing");
@@ -299,7 +351,7 @@ public final class AgentEngine {
             conn.setInstanceFollowRedirects(false);
             conn.setDoOutput(true);
             conn.setRequestProperty("User-Agent", "vaio-agent/1.0");
-            if (!useGemini) {
+            if (!useGemini && !useSynthetic) {
                 conn.setRequestProperty("x-opencode-session", "vaio-" + sessionId);
             }
             conn.setRequestProperty("Authorization", "Bearer " + authKey);

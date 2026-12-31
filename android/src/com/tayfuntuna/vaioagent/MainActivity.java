@@ -92,6 +92,7 @@ public final class MainActivity extends Activity {
         renderAll();
 
         if (state.isGeminiReady()) fetchGeminiModelsAsync(true);
+        if (state.isSyntheticReady()) fetchSyntheticModelsAsync(true);
         fetchFreeModelsAsync(true);
 
         if (!state.anyProviderReady()) {
@@ -841,7 +842,17 @@ public final class MainActivity extends Activity {
 
         String mName = (cur.model >= 0 && cur.model < state.models.size())
             ? state.models.get(cur.model) : I18n.t("Model");
-        modelChip.setText(mName + " ▾");
+        String mProv = (cur.model >= 0 && cur.model < state.modelIds.size())
+            ? VaioState.modelProviderLabel(state.modelIds.get(cur.model)) : "";
+        android.text.SpannableStringBuilder msb = new android.text.SpannableStringBuilder(mName);
+        if (!mProv.isEmpty()) {
+            int ps = msb.length();
+            msb.append(" · ").append(mProv);
+            msb.setSpan(new android.text.style.ForegroundColorSpan(UiKit.COL_DIM), ps, msb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            msb.setSpan(new android.text.style.RelativeSizeSpan(0.82f), ps, msb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        msb.append(" ▾");
+        modelChip.setText(msb);
 
         sendBtn.setText(state.working ? "…" : I18n.t("Send"));
     }
@@ -972,6 +983,7 @@ public final class MainActivity extends Activity {
 
         final String apiKey = state.apiKey;
         final String gemKey = state.geminiApiKey;
+        final String synKey = state.syntheticApiKey;
         final String modelId = (cur.model >= 0 && cur.model < state.modelIds.size())
             ? state.modelIds.get(cur.model) : "deepseek-v4.1-flash";
         final String sid = cur.sid;
@@ -1002,7 +1014,7 @@ public final class MainActivity extends Activity {
 
         pool.execute(() -> {
             AgentEngine.TurnResult res = AgentEngine.runTurn(
-                apiKey, gemKey, modelId, sid, cwd, reqHist, maxSteps, disCopy,
+                apiKey, gemKey, synKey, modelId, sid, cwd, reqHist, maxSteps, disCopy,
                 (step, max, toolName) -> ui.post(() -> {
                     if (msgIdx < cur.log.size()) {
                         cur.log.get(msgIdx).reply = I18n.t("Working…") + "  [" + step + "/" + max + "] " + toolName;
@@ -1127,6 +1139,24 @@ public final class MainActivity extends Activity {
         }
         box.addView(gemRow, lpMatch(0, 12));
 
+        // Synthetic Go API Key
+        box.addView(sectionLabel("Synthetic Go • API Key"));
+        EditText edSynKey = UiKit.makeInput(this, state.isSyntheticReady() ? "•••••••• (saved)" : "syn_…", "", sp(13));
+        edSynKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.addView(edSynKey, lpMatch(0, 6));
+
+        LinearLayout synRow = new LinearLayout(this);
+        synRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView saveSynBtn = UiKit.makeButton(this, I18n.t("Save key"), true, sp(12), 10, 7);
+        TextView delSynBtn = UiKit.makeButton(this, I18n.t("Remove"), false, sp(12), 8, 7);
+        TextView fetchSynBtn = UiKit.makeButton(this, "↻ Synthetic models", false, sp(11.5f), 8, 7);
+        synRow.addView(saveSynBtn, glp);
+        if (state.isSyntheticReady()) {
+            synRow.addView(delSynBtn, glp);
+            synRow.addView(fetchSynBtn);
+        }
+        box.addView(synRow, lpMatch(0, 12));
+
         // Model ID
         VaioState.Session cur = state.current();
         String curMod = (cur.model >= 0 && cur.model < state.modelIds.size()) ? state.modelIds.get(cur.model) : "deepseek-v4.1-flash";
@@ -1213,6 +1243,24 @@ public final class MainActivity extends Activity {
             renderAll();
         });
         fetchGemBtn.setOnClickListener(v -> fetchGeminiModelsAsync(false));
+        saveSynBtn.setOnClickListener(v -> {
+            String k = edSynKey.getText().toString().trim();
+            if (k.isEmpty()) return;
+            state.saveSyntheticKey(k);
+            state.addDefaultSyntheticModels();
+            edSynKey.setText("");
+            toast("Synthetic key saved");
+            fetchSyntheticModelsAsync(false);
+            dlg.dismiss();
+            renderAll();
+        });
+        delSynBtn.setOnClickListener(v -> {
+            state.saveSyntheticKey("");
+            toast("Synthetic key removed");
+            dlg.dismiss();
+            renderAll();
+        });
+        fetchSynBtn.setOnClickListener(v -> fetchSyntheticModelsAsync(false));
         bZm.setOnClickListener(v -> { dlg.dismiss(); adjustZoom(-10, false); openSettingsDialog(); });
         bZr.setOnClickListener(v -> { dlg.dismiss(); adjustZoom(0, true); openSettingsDialog(); });
         bZp.setOnClickListener(v -> { dlg.dismiss(); adjustZoom(10, false); openSettingsDialog(); });
@@ -1227,6 +1275,12 @@ public final class MainActivity extends Activity {
                 state.saveGeminiKey(gk);
                 state.addDefaultGeminiModels();
                 fetchGeminiModelsAsync(false);
+            }
+            String sk = edSynKey.getText().toString().trim();
+            if (!sk.isEmpty()) {
+                state.saveSyntheticKey(sk);
+                state.addDefaultSyntheticModels();
+                fetchSyntheticModelsAsync(false);
             }
             String m = edModel.getText().toString().trim();
             if (!m.isEmpty()) {
@@ -1402,6 +1456,24 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void fetchSyntheticModelsAsync(boolean silent) {
+        if (!state.isSyntheticReady()) return;
+        if (!silent) toast(I18n.t("Working…"));
+        final String k = state.syntheticApiKey;
+        pool.execute(() -> {
+            try {
+                List<String[]> list = AgentEngine.fetchSyntheticModels(k);
+                ui.post(() -> {
+                    state.mergeModels(list);
+                    if (!silent) toast("Synthetic: " + list.size() + " models");
+                    renderInputBar();
+                });
+            } catch (Exception e) {
+                if (!silent) ui.post(() -> toast("Synthetic: " + e.getMessage()));
+            }
+        });
+    }
+
     private void fetchFreeModelsAsync(boolean silent) {
         if (!silent) toast(I18n.t("Working…"));
         pool.execute(() -> {
@@ -1447,7 +1519,9 @@ public final class MainActivity extends Activity {
         VaioState.Session cur = state.current();
         for (int i = 0; i < state.models.size(); i++) {
             final int idx = i;
-            box.addView(makeListItem(state.models.get(i), state.modelIds.get(i), cur.model == i, () -> {
+            String id = state.modelIds.get(i);
+            String prov = VaioState.modelProviderLabel(id);
+            box.addView(makeListItem(state.models.get(i) + "  ·  " + prov, id, cur.model == i, () -> {
                 cur.model = idx;
                 state.savePrefs();
                 state.saveSessions();

@@ -17,10 +17,12 @@ import java.util.Set;
 import java.util.UUID;
 
 public final class VaioState {
-    public static final String APP_VERSION = "1.2.1";
+    public static final String APP_VERSION = "1.3.2";
     public static final String API_BASE = "https://opencode.ai/zen/go/v1";
     public static final String GEMINI_OPENAI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai";
     public static final String GEMINI_MODELS_API = "https://generativelanguage.googleapis.com/v1beta/models";
+    public static final String SYNTHETIC_OPENAI_BASE = "https://api.synthetic.new/openai/v1";
+    public static final String SYNTHETIC_MODELS_API = "https://api.synthetic.new/openai/v1/models";
     public static final String OPENCODE_ZEN_MODELS_API = "https://opencode.ai/zen/v1/models";
     public static final String OPENCODE_FREE_BASE = "https://opencode.ai/inference/openai/v1";
     public static final int DEFAULT_MAX_STEPS = 100;
@@ -140,6 +142,7 @@ public final class VaioState {
 
     public String apiKey = "";
     public String geminiApiKey = "";
+    public String syntheticApiKey = "";
     public String memory = "";
     public String cwd;
     public int zoom = 100;
@@ -182,8 +185,25 @@ public final class VaioState {
         return geminiApiKey != null && !geminiApiKey.trim().isEmpty();
     }
 
+    public boolean isSyntheticReady() {
+        return syntheticApiKey != null && !syntheticApiKey.trim().isEmpty();
+    }
+
     public static boolean isGeminiModel(String id) {
         return id != null && id.trim().toLowerCase().startsWith("gemini-");
+    }
+
+    public static boolean isSyntheticModel(String id) {
+        if (id == null) return false;
+        String l = id.trim().toLowerCase();
+        return l.startsWith("syn:") || l.startsWith("synthetic/");
+    }
+
+    public static String modelProviderLabel(String id) {
+        if (isSyntheticModel(id)) return "Synthetic";
+        if (isGeminiModel(id)) return "Gemini";
+        if (AgentEngine.isFreeOpenCodeModel(id)) return "OpenCode Free";
+        return "OpenCode Go";
     }
 
     public String activeModelId() {
@@ -193,21 +213,28 @@ public final class VaioState {
     }
 
     public String activeProviderName() {
-        String id = activeModelId();
-        if (isGeminiModel(id)) return "Gemini";
-        if (AgentEngine.isFreeOpenCodeModel(id)) return "OpenCode Free";
-        return "OpenCode Go";
+        return modelProviderLabel(activeModelId());
     }
 
     public boolean activeProviderReady() {
         String id = activeModelId();
+        if (isSyntheticModel(id)) return isSyntheticReady();
         if (isGeminiModel(id)) return isGeminiReady();
         if (AgentEngine.isFreeOpenCodeModel(id)) return true;
         return isReady();
     }
 
     public boolean anyProviderReady() {
-        return isReady() || isGeminiReady();
+        return isReady() || isGeminiReady() || isSyntheticReady();
+    }
+
+    public void addDefaultSyntheticModels() {
+        List<String[]> defs = new ArrayList<>();
+        defs.add(new String[]{"syn:large:text", "Synthetic Large Text"});
+        defs.add(new String[]{"syn:small:text", "Synthetic Small Text"});
+        defs.add(new String[]{"syn:large:vision", "Synthetic Large Vision"});
+        defs.add(new String[]{"syn:small:vision", "Synthetic Small Vision"});
+        mergeModels(defs);
     }
 
     public int mergeModels(List<String[]> pairs) {
@@ -405,11 +432,18 @@ public final class VaioState {
         sp().edit().putString("gemini_api_key", geminiApiKey).apply();
     }
 
+    public void saveSyntheticKey(String k) {
+        syntheticApiKey = k == null ? "" : k.trim();
+        sp().edit().putString("synthetic_api_key", syntheticApiKey).apply();
+    }
+
     public void loadPrefs() {
         SharedPreferences p = sp();
         apiKey = p.getString("api_key", "");
         geminiApiKey = p.getString("gemini_api_key", "");
+        syntheticApiKey = p.getString("synthetic_api_key", "");
         if (isGeminiReady()) addDefaultGeminiModels();
+        if (isSyntheticReady()) addDefaultSyntheticModels();
         zoom = Math.max(75, Math.min(175, p.getInt("zoom", 100)));
         maxSteps = Math.max(10, Math.min(200, p.getInt("max_steps", DEFAULT_MAX_STEPS)));
         sidebarOpen = p.getBoolean("sidebar", true);
