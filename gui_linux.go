@@ -169,8 +169,12 @@ func runGUI(c config) bool {
 	loadSessions(sp, st)
 	st.Ready = c.Key != ""
 	st.GeminiReady = c.GeminiKey != ""
+	st.SyntheticReady = c.SyntheticKey != ""
 	if st.GeminiReady {
 		st.mergeGeminiModels(defaultGeminiModels)
+	}
+	if st.SyntheticReady {
+		st.mergeGeminiModels(defaultSyntheticModels)
 	}
 	if cur := st.current(); cur != nil && cur.Model < len(st.ModelIDs) {
 		c.Model = st.ModelIDs[cur.Model]
@@ -224,6 +228,9 @@ func runGUI(c config) bool {
 
 	if st.GeminiReady {
 		app.fetchGeminiModelsAsync(true)
+	}
+	if st.SyntheticReady {
+		app.fetchSyntheticModelsAsync(true)
 	}
 	app.fetchFreeModelsAsync(true)
 	if !st.anyProviderReady() {
@@ -1490,17 +1497,32 @@ func (a *linGUIApp) paintInputBar(img *image.RGBA, rc linRect, s func(int) int) 
 
 	cur := a.st.current()
 	mName := T("Model")
+	mProv := ""
 	if cur.Model >= 0 && cur.Model < len(a.st.Models) {
 		mName = a.st.Models[cur.Model]
+		mProv = modelProviderLabel(a.st.ModelIDs[cur.Model])
 	}
-	mW := lMeasureWidth(a.fonts.small, mName+" ▾") + s(24)
-	if mW > rc.W()/3 {
-		mW = rc.W() / 3
+	label := mName
+	provW := 0
+	if mProv != "" {
+		provW = lMeasureWidth(a.fonts.small, mProv) + s(10)
+	}
+	mW := lMeasureWidth(a.fonts.small, label+" ▾") + provW + s(24)
+	if mW > rc.W()*46/100 {
+		mW = rc.W() * 46 / 100
 	}
 	mRC := linRect{sendRC.L - mW - s(8), rc.T + s(3), sendRC.L - s(8), rc.B - s(3)}
 	if mRC.L > fRC.R+s(6) {
 		lDrawRoundBox(img, mRC, s(7), lColSide, lColLine)
-		lDrawStr(img, a.fonts.small, lColText, mName+" ▾", linRect{mRC.L + s(8), mRC.T, mRC.R - s(8), mRC.B}, alignCenter, true)
+		if mProv != "" && mW > provW+s(48) {
+			pillRC := linRect{mRC.R - provW - s(18), mRC.T + s(4), mRC.R - s(18), mRC.B - s(4)}
+			lDrawRoundBox(img, pillRC, s(4), lRGB(26, 24, 38), lColLine)
+			lDrawStr(img, a.fonts.small, lColDim, mProv, pillRC, alignCenter, true)
+			lDrawStr(img, a.fonts.small, lColText, label, linRect{mRC.L + s(8), mRC.T, pillRC.L - s(6), mRC.B}, alignLeft, true)
+			lDrawStr(img, a.fonts.small, lColDim, "▾", linRect{mRC.R - s(16), mRC.T, mRC.R - s(4), mRC.B}, alignCenter, false)
+		} else {
+			lDrawStr(img, a.fonts.small, lColText, label+" ▾", linRect{mRC.L + s(8), mRC.T, mRC.R - s(8), mRC.B}, alignCenter, true)
+		}
 		a.addHit(mRC, "models", 0)
 	}
 }

@@ -141,8 +141,12 @@ func runGUI(c config) bool {
 	loadSessions(sp, st)
 	st.Ready = c.Key != ""
 	st.GeminiReady = c.GeminiKey != ""
+	st.SyntheticReady = c.SyntheticKey != ""
 	if st.GeminiReady {
 		st.mergeGeminiModels(defaultGeminiModels)
+	}
+	if st.SyntheticReady {
+		st.mergeGeminiModels(defaultSyntheticModels)
 	}
 	if cur := st.current(); cur != nil && cur.Model < len(st.ModelIDs) {
 		c.Model = st.ModelIDs[cur.Model]
@@ -223,6 +227,13 @@ func runGUI(c config) bool {
 				st.mergeGeminiModels(list)
 			}
 		}(c.GeminiKey)
+	}
+	if st.SyntheticReady {
+		go func(k string) {
+			if list, err := fetchSyntheticModels(k); err == nil && len(list) > 0 {
+				st.mergeGeminiModels(list)
+			}
+		}(c.SyntheticKey)
 	}
 	go func() {
 		if list, err := fetchOpenCodeFreeModels(); err == nil && len(list) > 0 {
@@ -1115,15 +1126,16 @@ func (a *guiApp) paintInputBar(hdc uintptr, rc winRect, s func(int) int32) {
 	drawStr(hdc, a.fBold, sendFg, sendLabel, sendRC, dtCenter|dtVCenter|dtSingleLine)
 	a.addHit(sendRC, T("Send"), 0, idcHand)
 
-	// Model selector button
+	// Model selector button (with subtle provider label)
 	cur := a.st.current()
 	mName := T("Model")
 	if cur.Model >= 0 && cur.Model < len(a.st.Models) {
-		mName = a.st.Models[cur.Model]
+		mProv := modelProviderLabel(a.st.ModelIDs[cur.Model])
+		mName = a.st.Models[cur.Model] + " · " + mProv
 	}
 	mW := measureStrWidth(hdc, a.fSmall, mName+" ▾") + s(24)
-	if mW > rc.w()/3 {
-		mW = rc.w() / 3
+	if mW > rc.w()*46/100 {
+		mW = rc.w() * 46 / 100
 	}
 	mRC := winRect{sendRC.Left - mW - s(8), rc.Top + s(3), sendRC.Left - s(8), rc.Bottom - s(3)}
 	if mRC.Left > fRC.Right+s(6) {

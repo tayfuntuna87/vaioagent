@@ -78,9 +78,10 @@ type uiState struct {
 	MaxSteps     int
 	Sidebar      bool
 	CWD          string
-	Ready        bool
-	GeminiReady  bool
-	Working      bool
+	Ready          bool
+	GeminiReady    bool
+	SyntheticReady bool
+	Working        bool
 	Status       string
 	Lang         string
 }
@@ -476,10 +477,12 @@ func (st *uiState) activeModelID() string {
 	return ""
 }
 
-func (st *uiState) activeProviderName() string {
-	id := st.activeModelID()
+func modelProviderLabel(id string) string {
 	if _, ok := findCustomModel(id); ok {
 		return "Local LLM"
+	}
+	if isSyntheticModel(id) {
+		return "Synthetic"
 	}
 	if isGeminiModel(id) {
 		return "Gemini"
@@ -490,10 +493,17 @@ func (st *uiState) activeProviderName() string {
 	return "OpenCode Go"
 }
 
+func (st *uiState) activeProviderName() string {
+	return modelProviderLabel(st.activeModelID())
+}
+
 func (st *uiState) activeProviderReady() bool {
 	id := st.activeModelID()
 	if _, ok := findCustomModel(id); ok {
 		return true
+	}
+	if isSyntheticModel(id) {
+		return st.SyntheticReady
 	}
 	if isGeminiModel(id) {
 		return st.GeminiReady
@@ -505,7 +515,7 @@ func (st *uiState) activeProviderReady() bool {
 }
 
 func (st *uiState) anyProviderReady() bool {
-	return st.Ready || st.GeminiReady || len(st.CustomModels) > 0
+	return st.Ready || st.GeminiReady || st.SyntheticReady || len(st.CustomModels) > 0
 }
 
 func (st *uiState) fresh() {

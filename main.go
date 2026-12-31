@@ -16,10 +16,11 @@ import (
 )
 
 type config struct {
-	Key       string `json:"api_key,omitempty"`
-	GeminiKey string `json:"gemini_api_key,omitempty"`
-	URL       string `json:"base_url"`
-	Model     string `json:"model"`
+	Key          string `json:"api_key,omitempty"`
+	GeminiKey    string `json:"gemini_api_key,omitempty"`
+	SyntheticKey string `json:"synthetic_api_key,omitempty"`
+	URL          string `json:"base_url"`
+	Model        string `json:"model"`
 }
 type call struct {
 	ID       string `json:"id"`
@@ -71,7 +72,7 @@ func setup(web bool) (config, error) {
 	}
 	original := disk
 	c := disk
-	for k, p := range map[string]*string{"OPENCODE_API_KEY": &c.Key, "GEMINI_API_KEY": &c.GeminiKey, "OPENCODE_BASE_URL": &c.URL, "OPENCODE_MODEL": &c.Model} {
+	for k, p := range map[string]*string{"OPENCODE_API_KEY": &c.Key, "GEMINI_API_KEY": &c.GeminiKey, "SYNTHETIC_API_KEY": &c.SyntheticKey, "OPENCODE_BASE_URL": &c.URL, "OPENCODE_MODEL": &c.Model} {
 		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
 			*p = v
 		}
@@ -79,6 +80,11 @@ func setup(web bool) (config, error) {
 	if c.GeminiKey == "" {
 		if gk := loadGeminiKey(); gk != "" {
 			c.GeminiKey = gk
+		}
+	}
+	if c.SyntheticKey == "" {
+		if sk := loadSyntheticKey(); sk != "" {
+			c.SyntheticKey = sk
 		}
 	}
 	if c.URL == "" {
@@ -141,8 +147,9 @@ func complete(c config, h []message) (message, error) {
 	}
 	body, _ := json.Marshal(payload)
 	customCfg, useCustom := findCustomModel(c.Model)
-	useGemini := !useCustom && isGeminiModel(c.Model)
-	useFree := !useCustom && !useGemini && isFreeOpenCodeModel(c.Model)
+	useSynthetic := !useCustom && isSyntheticModel(c.Model)
+	useGemini := !useCustom && !useSynthetic && isGeminiModel(c.Model)
+	useFree := !useCustom && !useSynthetic && !useGemini && isFreeOpenCodeModel(c.Model)
 	endpoint := strings.TrimRight(c.URL, "/") + "/chat/completions"
 	authKey := c.Key
 	httpCli := client
@@ -155,6 +162,14 @@ func complete(c config, h []message) (message, error) {
 			authKey = "local"
 		}
 		httpCli = localClient
+	} else if useSynthetic {
+		endpoint = syntheticOpenAIBase + "/chat/completions"
+		payload["model"] = syntheticAPIModelID(c.Model)
+		body, _ = json.Marshal(payload)
+		authKey = c.SyntheticKey
+		if authKey == "" {
+			return message{}, fmt.Errorf("Synthetic API key missing")
+		}
 	} else if useGemini {
 		endpoint = geminiOpenAIBase + "/chat/completions"
 		authKey = c.GeminiKey
@@ -180,7 +195,7 @@ func complete(c config, h []message) (message, error) {
 			return message{}, reqErr
 		}
 		r.Header.Set("User-Agent", "vaio-agent/1.0")
-		if !useGemini && !useCustom {
+		if !useGemini && !useCustom && !useSynthetic {
 			r.Header.Set("x-opencode-session", sessionID)
 		}
 		r.Header.Set("Authorization", "Bearer "+authKey)

@@ -148,7 +148,7 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 		switch x.Action {
 		case "status":
 			cwd, _ := os.Getwd()
-			answer(map[string]any{"ready": c.Key != "", "gemini_ready": c.GeminiKey != "", "cwd": cwd, "model": c.Model, "version": appVersion, "max_steps": prefs.MaxSteps})
+			answer(map[string]any{"ready": c.Key != "", "gemini_ready": c.GeminiKey != "", "synthetic_ready": c.SyntheticKey != "", "cwd": cwd, "model": c.Model, "version": appVersion, "max_steps": prefs.MaxSteps})
 		case "prefs":
 			answer(prefs)
 		case "save_prefs":
@@ -282,6 +282,25 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 				return
 			}
 			answer(map[string]any{"models": list})
+		case "synthetic_key":
+			k := strings.TrimSpace(x.Key)
+			if k != "" && (len(k) > 4096 || strings.IndexFunc(k, func(r rune) bool { return r < 33 || r > 126 }) >= 0) {
+				http.Error(w, "Invalid API key format.", 400)
+				return
+			}
+			if e := storeSyntheticKey(k); e != nil {
+				http.Error(w, "Could not save Synthetic key.", 500)
+				return
+			}
+			c.SyntheticKey = k
+			answer(map[string]bool{"synthetic_ready": k != ""})
+		case "synthetic_models":
+			list, err := fetchSyntheticModels(c.SyntheticKey)
+			if err != nil {
+				http.Error(w, "Synthetic models error: "+err.Error(), 502)
+				return
+			}
+			answer(map[string]any{"models": list})
 		case "free_models":
 			list, err := fetchOpenCodeFreeModels()
 			if err != nil {
@@ -324,11 +343,15 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 				c.Model = x.Model
 			}
 			_, isLocal := findCustomModel(c.Model)
-			if !isLocal && isGeminiModel(c.Model) && c.GeminiKey == "" {
+			if !isLocal && isSyntheticModel(c.Model) && c.SyntheticKey == "" {
+				http.Error(w, "Synthetic API key missing.", 400)
+				return
+			}
+			if !isLocal && !isSyntheticModel(c.Model) && isGeminiModel(c.Model) && c.GeminiKey == "" {
 				http.Error(w, "Gemini API key missing.", 400)
 				return
 			}
-			if !isLocal && !isGeminiModel(c.Model) && !isFreeOpenCodeModel(c.Model) && c.Key == "" {
+			if !isLocal && !isSyntheticModel(c.Model) && !isGeminiModel(c.Model) && !isFreeOpenCodeModel(c.Model) && c.Key == "" {
 				http.Error(w, "Key or message missing.", 400)
 				return
 			}
