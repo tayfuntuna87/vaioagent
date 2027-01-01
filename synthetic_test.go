@@ -10,7 +10,7 @@ func TestIsSyntheticModelAndMapping(t *testing.T) {
 	if !isSyntheticModel("syn:large:text") || !isSyntheticModel("synthetic/hf:deepseek-ai/DeepSeek-V3") {
 		t.Fatal("expected synthetic models to be detected")
 	}
-	if isSyntheticModel("deepseek-v4.1-flash") || isSyntheticModel("gemini-4-hydrogen") {
+	if isSyntheticModel("deepseek-v4.1-flash") || isSyntheticModel("big-pickle") {
 		t.Fatal("expected non-synthetic models not to match")
 	}
 	if got := syntheticAPIModelID("synthetic/hf:deepseek-ai/DeepSeek-V3"); got != "hf:deepseek-ai/DeepSeek-V3" {

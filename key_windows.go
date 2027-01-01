@@ -71,46 +71,6 @@ func loadKey() string {
 	return string(data)
 }
 
-func geminiKeyPath() (string, error) {
-	p, e := os.UserConfigDir()
-	return filepath.Join(p, "VaioAgent", "gemini.dpapi"), e
-}
-
-func storeGeminiKey(k string) error {
-	p, e := geminiKeyPath()
-	if e != nil {
-		return e
-	}
-	if k == "" {
-		e = os.Remove(p)
-		if os.IsNotExist(e) {
-			return nil
-		}
-		return e
-	}
-	data, e := protect([]byte(k), false)
-	if e != nil {
-		return e
-	}
-	if e = os.MkdirAll(filepath.Dir(p), 0700); e != nil {
-		return e
-	}
-	return os.WriteFile(p, data, 0600)
-}
-
-func loadGeminiKey() string {
-	p, e := geminiKeyPath()
-	if e != nil {
-		return ""
-	}
-	b, e := os.ReadFile(p)
-	if e != nil {
-		return ""
-	}
-	data, _ := protect(b, true)
-	return string(data)
-}
-
 func syntheticKeyPath() (string, error) {
 	p, e := os.UserConfigDir()
 	return filepath.Join(p, "VaioAgent", "synthetic.dpapi"), e

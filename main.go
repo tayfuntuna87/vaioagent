@@ -17,7 +17,6 @@ import (
 
 type config struct {
 	Key          string `json:"api_key,omitempty"`
-	GeminiKey    string `json:"gemini_api_key,omitempty"`
 	SyntheticKey string `json:"synthetic_api_key,omitempty"`
 	URL          string `json:"base_url"`
 	Model        string `json:"model"`
@@ -72,14 +71,9 @@ func setup(web bool) (config, error) {
 	}
 	original := disk
 	c := disk
-	for k, p := range map[string]*string{"OPENCODE_API_KEY": &c.Key, "GEMINI_API_KEY": &c.GeminiKey, "SYNTHETIC_API_KEY": &c.SyntheticKey, "OPENCODE_BASE_URL": &c.URL, "OPENCODE_MODEL": &c.Model} {
+	for k, p := range map[string]*string{"OPENCODE_API_KEY": &c.Key, "SYNTHETIC_API_KEY": &c.SyntheticKey, "OPENCODE_BASE_URL": &c.URL, "OPENCODE_MODEL": &c.Model} {
 		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
 			*p = v
-		}
-	}
-	if c.GeminiKey == "" {
-		if gk := loadGeminiKey(); gk != "" {
-			c.GeminiKey = gk
 		}
 	}
 	if c.SyntheticKey == "" {
@@ -148,8 +142,7 @@ func complete(c config, h []message) (message, error) {
 	body, _ := json.Marshal(payload)
 	customCfg, useCustom := findCustomModel(c.Model)
 	useSynthetic := !useCustom && isSyntheticModel(c.Model)
-	useGemini := !useCustom && !useSynthetic && isGeminiModel(c.Model)
-	useFree := !useCustom && !useSynthetic && !useGemini && isFreeOpenCodeModel(c.Model)
+	useFree := !useCustom && !useSynthetic && isFreeOpenCodeModel(c.Model)
 	endpoint := strings.TrimRight(c.URL, "/") + "/chat/completions"
 	authKey := c.Key
 	httpCli := client
@@ -170,12 +163,6 @@ func complete(c config, h []message) (message, error) {
 		if authKey == "" {
 			return message{}, fmt.Errorf("Synthetic API key missing")
 		}
-	} else if useGemini {
-		endpoint = geminiOpenAIBase + "/chat/completions"
-		authKey = c.GeminiKey
-		if authKey == "" {
-			return message{}, fmt.Errorf("Gemini API key missing")
-		}
 	} else if useFree {
 		endpoint = freeModelBaseURL(c.Model) + "/chat/completions"
 		if authKey == "" {
@@ -195,7 +182,7 @@ func complete(c config, h []message) (message, error) {
 			return message{}, reqErr
 		}
 		r.Header.Set("User-Agent", "vaio-agent/1.0")
-		if !useGemini && !useCustom && !useSynthetic {
+		if !useCustom && !useSynthetic {
 			r.Header.Set("x-opencode-session", sessionID)
 		}
 		r.Header.Set("Authorization", "Bearer "+authKey)
@@ -291,7 +278,49 @@ func turnWithProgress(c config, h []message, onStep func(step int, name string))
 	return turnWithLimit(c, h, defaultMaxSteps, onStep)
 }
 
-func turnWithLimit(c config, h []message, maxSteps int, onStep func(step int, name string)) ([]message, error) {
+func describeCall(a call) string {
+	var args struct {
+		Path    string `json:"path"`
+		Command string `json:"command"`
+	}
+	_ = json.Unmarshal([]byte(a.Function.Arguments), &args)
+	trunc := func(s string, max int) string {
+		s = strings.Join(strings.Fields(s), " ")
+		if len(s) > max {
+			return s[:max] + "…"
+		}
+		return s
+	}
+	switch a.Function.Name {
+	case "run_shell":
+		if c := trunc(args.Command, 90); c != "" {
+			return "$ " + c
+		}
+	case "read_file":
+		if p := trunc(args.Path, 80); p != "" {
+			return "read: " + p
+		}
+	case "write_file":
+		if p := trunc(args.Path, 80); p != "" {
+			return "write: " + p
+		}
+	case "list_dir":
+		if p := trunc(args.Path, 80); p != "" {
+			return "list: " + p
+		}
+	}
+	return a.Function.Name
+}
+
+func appendLiveLog(lines []string, line string, max int) ([]string, string) {
+	lines = append(lines, line)
+	if len(lines) > max {
+		lines = lines[len(lines)-max:]
+	}
+	return lines, strings.Join(lines, "\n")
+}
+
+func turnWithLimit(c config, h []message, maxSteps int, onStep func(step int, desc string)) ([]message, error) {
 	if maxSteps < 1 {
 		maxSteps = defaultMaxSteps
 	}
@@ -329,10 +358,11 @@ func turnWithLimit(c config, h []message, maxSteps int, onStep func(step int, na
 		}
 		for _, a := range m.Calls {
 			n++
+			desc := describeCall(a)
 			if onStep != nil {
-				onStep(n, a.Function.Name)
+				onStep(n, desc)
 			}
-			fmt.Printf("  [%d/%d] %s\n", n, maxSteps, clean(a.Function.Name))
+			fmt.Printf("  [%d/%d] %s\n", n, maxSteps, clean(desc))
 			result, err := run(a)
 			if err != nil {
 				result = "Araç hatası: " + err.Error() + "\n" + result

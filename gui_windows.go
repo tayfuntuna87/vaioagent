@@ -140,13 +140,9 @@ func runGUI(c config) bool {
 	st := newUIState(cwd, c.Model, prefs)
 	loadSessions(sp, st)
 	st.Ready = c.Key != ""
-	st.GeminiReady = c.GeminiKey != ""
 	st.SyntheticReady = c.SyntheticKey != ""
-	if st.GeminiReady {
-		st.mergeGeminiModels(defaultGeminiModels)
-	}
 	if st.SyntheticReady {
-		st.mergeGeminiModels(defaultSyntheticModels)
+		st.mergeModels(defaultSyntheticModels)
 	}
 	if cur := st.current(); cur != nil && cur.Model < len(st.ModelIDs) {
 		c.Model = st.ModelIDs[cur.Model]
@@ -221,23 +217,16 @@ func runGUI(c config) bool {
 	procShowWindow.Call(hwnd, swShow)
 	procUpdateWindow.Call(hwnd)
 
-	if st.GeminiReady {
-		go func(k string) {
-			if list, err := fetchGeminiModels(k); err == nil && len(list) > 0 {
-				st.mergeGeminiModels(list)
-			}
-		}(c.GeminiKey)
-	}
 	if st.SyntheticReady {
 		go func(k string) {
 			if list, err := fetchSyntheticModels(k); err == nil && len(list) > 0 {
-				st.mergeGeminiModels(list)
+				st.mergeModels(list)
 			}
 		}(c.SyntheticKey)
 	}
 	go func() {
 		if list, err := fetchOpenCodeFreeModels(); err == nil && len(list) > 0 {
-			st.mergeGeminiModels(list)
+			st.mergeModels(list)
 		}
 	}()
 	if !st.anyProviderReady() {
@@ -1513,9 +1502,12 @@ func (a *guiApp) submitInput() {
 	go func() {
 		sessionID = "vaio-" + sid
 		disabled = disCopy
-		next, err := turnWithLimit(cfg, hist, maxSteps, func(step int, toolName string) {
+		var liveLines []string
+		next, err := turnWithLimit(cfg, hist, maxSteps, func(step int, desc string) {
+			var joined string
+			liveLines, joined = appendLiveLog(liveLines, desc, 5)
 			a.mu.Lock()
-			a.progText = fmt.Sprintf(T("Working…  [%d/%d] %s"), step, maxSteps, toolName)
+			a.progText = joined
 			a.mu.Unlock()
 			procPostMessageW.Call(hwnd, wmAppProgress, 0, 0)
 		})

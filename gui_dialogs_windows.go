@@ -341,14 +341,10 @@ func modalWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 // ---------- Settings (Responsive 2-column, live zoom reflow) ----------
 
 func (a *guiApp) openSettingsDialog() {
-	var edKey, edGemKey, edSynKey, edModel, edNote uintptr
+	var edKey, edSynKey, edModel, edNote uintptr
 	keyStatus := T("Key required")
 	if a.st.Ready {
 		keyStatus = T("Ready")
-	}
-	gemStatus := T("Key required")
-	if a.st.GeminiReady {
-		gemStatus = T("Ready")
 	}
 	synStatus := T("Key required")
 	if a.st.SyntheticReady {
@@ -374,7 +370,6 @@ func (a *guiApp) openSettingsDialog() {
 
 	a.runModalRect(T("Settings • Vaio Agent v")+appVersion, dlgW, dlgH, func(m *modalState) {
 		edKey = m.makeEdit(301, "", 0, 0, 100, 26, esPassword|esAutoHScroll)
-		edGemKey = m.makeEdit(304, "", 0, 0, 100, 26, esPassword|esAutoHScroll)
 		edSynKey = m.makeEdit(305, "", 0, 0, 100, 26, esPassword|esAutoHScroll)
 		curModel := ""
 		if cur := a.st.current(); cur.Model >= 0 && cur.Model < len(a.st.ModelIDs) {
@@ -383,7 +378,6 @@ func (a *guiApp) openSettingsDialog() {
 		edModel = m.makeEdit(302, curModel, 0, 0, 100, 26, esAutoHScroll)
 		edNote = m.makeEdit(303, a.st.Memory, 0, 0, 100, 64, esMultiline|esAutoVScroll|esWantReturn)
 		procSendMessageW.Call(edKey, emSetCueBanner, 1, uintptr(unsafe.Pointer(u16(T("OpenCode Go API key")))))
-		procSendMessageW.Call(edGemKey, emSetCueBanner, 1, uintptr(unsafe.Pointer(u16(T("Gemini API key")))))
 		procSendMessageW.Call(edSynKey, emSetCueBanner, 1, uintptr(unsafe.Pointer(u16(T("Synthetic API key")))))
 		procSetFocus.Call(edKey)
 
@@ -392,9 +386,8 @@ func (a *guiApp) openSettingsDialog() {
 			btnH, editH, innerPad    int32
 			footerY                  int32
 			c1, c2, c3, c4, c5, c6   winRect
-			y2, y3                   int32
-			keyEditRC, gemEditRC     winRect
-			synEditRC                winRect
+			halfC1                   int32
+			keyEditRC, synEditRC     winRect
 			modelEditRC              winRect
 			listBtnRC, noteEditRC    winRect
 			zoomLblRC, zoomMinRC     winRect
@@ -403,54 +396,48 @@ func (a *guiApp) openSettingsDialog() {
 			stepIncRC, sideBtnRC     winRect
 			cwdTxtRC, cwdBtnRC       winRect
 			saveKeyRC, delKeyRC      winRect
-			saveGemRC, delGemRC      winRect
-			fetchGemRC               winRect
 			saveSynRC, delSynRC      winRect
 			fetchSynRC               winRect
 			closeBtnRC, saveAllBtnRC winRect
 		}
 
-		// Single source of truth for BOTH paintFn and layoutFn.
-		// Every card is strictly partitioned from cr.h() so elements NEVER overlap at any zoom or resolution!
 		calcLayout := func(cr winRect, s func(int) int32) sLayout {
 			var l sLayout
-			l.pad = 14
-			l.gap = 14
+			l.pad = 16
+			l.gap = 16
 			l.innerPad = 12
 			l.colW = (cr.w() - l.pad*2 - l.gap) / 2
 			l.lX = l.pad
 			l.rX = l.pad + l.colW + l.gap
 
-			l.btnH = s(26)
-			if l.btnH < 24 {
-				l.btnH = 24
+			l.btnH = s(28)
+			if l.btnH < 26 {
+				l.btnH = 26
 			}
-			if l.btnH > 32 {
-				l.btnH = 32
+			if l.btnH > 34 {
+				l.btnH = 34
 			}
-			l.editH = s(25)
-			if l.editH < 23 {
-				l.editH = 23
+			l.editH = s(27)
+			if l.editH < 25 {
+				l.editH = 25
 			}
-			if l.editH > 30 {
-				l.editH = 30
+			if l.editH > 34 {
+				l.editH = 34
 			}
 
-			footerH := l.btnH + 14
+			footerH := l.btnH + 16
 			l.footerY = cr.Bottom - footerH
-			topY := int32(8)
-			cardGap := int32(8)
-			availH := l.footerY - topY - 8 - cardGap*2
+			topY := int32(10)
+			cardGap := int32(10)
+			availH := l.footerY - topY - 10 - cardGap*2
 
-			// Left column: 3 stacked cards (Card 1 holds OpenCode Go + Gemini + Synthetic Go)
-			c1H := availH * 56 / 100
-			c2H := availH * 16 / 100
+			c1H := availH * 47 / 100
+			c2H := availH * 19 / 100
 			c3H := availH - c1H - c2H
 			l.c1 = winRect{l.lX, topY, l.lX + l.colW, topY + c1H}
 			l.c2 = winRect{l.lX, l.c1.Bottom + cardGap, l.lX + l.colW, l.c1.Bottom + cardGap + c2H}
 			l.c3 = winRect{l.lX, l.c2.Bottom + cardGap, l.lX + l.colW, l.c2.Bottom + cardGap + c3H}
 
-			// Right column: 3 stacked cards
 			c4H := availH * 36 / 100
 			c5H := availH * 20 / 100
 			c6H := availH - c4H - c5H
@@ -458,35 +445,24 @@ func (a *guiApp) openSettingsDialog() {
 			l.c5 = winRect{l.rX, l.c4.Bottom + cardGap, l.rX + l.colW, l.c4.Bottom + cardGap + c5H}
 			l.c6 = winRect{l.rX, l.c5.Bottom + cardGap, l.rX + l.colW, l.c5.Bottom + cardGap + c6H}
 
-			// Card 1 controls: 3 equal stacked rows (OpenCode Go, Gemini, Synthetic Go)
-			secH := l.c1.h() / 3
-			l.y2 = l.c1.Top + secH
-			l.y3 = l.c1.Top + secH*2
+			l.halfC1 = l.c1.Top + l.c1.h()/2
 
-			ocBtnY := l.y2 - 4 - l.btnH
-			l.saveKeyRC = winRect{l.c1.Left + l.innerPad, ocBtnY, l.c1.Left + l.innerPad + 104, ocBtnY + l.btnH}
-			l.delKeyRC = winRect{l.saveKeyRC.Right + 8, ocBtnY, l.saveKeyRC.Right + 86, ocBtnY + l.btnH}
-			l.keyEditRC = winRect{l.c1.Left + l.innerPad, ocBtnY - 4 - l.editH, l.c1.Right - l.innerPad, ocBtnY - 4}
+			ocBtnY := l.halfC1 - 5 - l.btnH
+			l.saveKeyRC = winRect{l.c1.Left + l.innerPad, ocBtnY, l.c1.Left + l.innerPad + 108, ocBtnY + l.btnH}
+			l.delKeyRC = winRect{l.saveKeyRC.Right + 8, ocBtnY, l.saveKeyRC.Right + 92, ocBtnY + l.btnH}
+			l.keyEditRC = winRect{l.c1.Left + l.innerPad, ocBtnY - 5 - l.editH, l.c1.Right - l.innerPad, ocBtnY - 5}
 
-			gmBtnY := l.y3 - 4 - l.btnH
-			l.saveGemRC = winRect{l.c1.Left + l.innerPad, gmBtnY, l.c1.Left + l.innerPad + 104, gmBtnY + l.btnH}
-			l.delGemRC = winRect{l.saveGemRC.Right + 8, gmBtnY, l.saveGemRC.Right + 86, gmBtnY + l.btnH}
-			l.fetchGemRC = winRect{l.delGemRC.Right + 8, gmBtnY, l.c1.Right - l.innerPad, gmBtnY + l.btnH}
-			l.gemEditRC = winRect{l.c1.Left + l.innerPad, gmBtnY - 4 - l.editH, l.c1.Right - l.innerPad, gmBtnY - 4}
-
-			syBtnY := l.c1.Bottom - 6 - l.btnH
-			l.saveSynRC = winRect{l.c1.Left + l.innerPad, syBtnY, l.c1.Left + l.innerPad + 104, syBtnY + l.btnH}
-			l.delSynRC = winRect{l.saveSynRC.Right + 8, syBtnY, l.saveSynRC.Right + 86, syBtnY + l.btnH}
+			syBtnY := l.c1.Bottom - 8 - l.btnH
+			l.saveSynRC = winRect{l.c1.Left + l.innerPad, syBtnY, l.c1.Left + l.innerPad + 108, syBtnY + l.btnH}
+			l.delSynRC = winRect{l.saveSynRC.Right + 8, syBtnY, l.saveSynRC.Right + 92, syBtnY + l.btnH}
 			l.fetchSynRC = winRect{l.delSynRC.Right + 8, syBtnY, l.c1.Right - l.innerPad, syBtnY + l.btnH}
-			l.synEditRC = winRect{l.c1.Left + l.innerPad, syBtnY - 4 - l.editH, l.c1.Right - l.innerPad, syBtnY - 4}
+			l.synEditRC = winRect{l.c1.Left + l.innerPad, syBtnY - 5 - l.editH, l.c1.Right - l.innerPad, syBtnY - 5}
 
-			// Card 2 controls: Model ID + List anchored vertically inside c2
 			mY := l.c2.Bottom - l.innerPad - l.editH
 			listW := int32(84)
 			l.listBtnRC = winRect{l.c2.Right - l.innerPad - listW, mY, l.c2.Right - l.innerPad, mY + l.editH}
 			l.modelEditRC = winRect{l.c2.Left + l.innerPad, mY, l.listBtnRC.Left - 10, mY + l.editH}
 
-			// Card 4 controls: UI Scale / Max Steps / Sidebar evenly spaced inside c4
 			rowTop := l.c4.Top + 34
 			rowSpan := l.c4.Bottom - 8 - rowTop
 			rowStep := rowSpan / 3
@@ -506,27 +482,22 @@ func (a *guiApp) openSettingsDialog() {
 			r3Y := rowTop + rowStep*2 + (rowStep-l.btnH)/2
 			l.sideBtnRC = winRect{l.c4.Left + l.innerPad, r3Y, l.c4.Left + l.innerPad + 186, r3Y + l.btnH}
 
-			// Card 5 controls: Working Folder + Change
 			chW := int32(104)
 			fY := l.c5.Bottom - l.innerPad - l.btnH
 			l.cwdBtnRC = winRect{l.c5.Right - l.innerPad - chW, fY, l.c5.Right - l.innerPad, fY + l.btnH}
 			l.cwdTxtRC = winRect{l.c5.Left + l.innerPad, fY, l.cwdBtnRC.Left - 10, fY + l.btnH}
 
-			// Card 6 controls: Memory multiline EDIT fills card cleanly
 			l.noteEditRC = winRect{l.c6.Left + l.innerPad, l.c6.Top + 34, l.c6.Right - l.innerPad, l.c6.Bottom - 10}
 
-			// Bottom action bar (strictly below all cards!)
 			abY := l.footerY + (footerH-l.btnH)/2
 			l.closeBtnRC = winRect{l.pad, abY, l.pad + 100, abY + l.btnH}
 			l.saveAllBtnRC = winRect{cr.Right - l.pad - 150, abY, cr.Right - l.pad, abY + l.btnH}
 			return l
 		}
 
-		// Live reposition of all native EDIT controls whenever window resizes or zoom changes!
 		m.layoutFn = func(m *modalState, cr winRect, s func(int) int32) {
 			l := calcLayout(cr, s)
 			procMoveWindow.Call(edKey, uintptr(l.keyEditRC.Left), uintptr(l.keyEditRC.Top), uintptr(l.keyEditRC.w()), uintptr(l.keyEditRC.h()), 1)
-			procMoveWindow.Call(edGemKey, uintptr(l.gemEditRC.Left), uintptr(l.gemEditRC.Top), uintptr(l.gemEditRC.w()), uintptr(l.gemEditRC.h()), 1)
 			procMoveWindow.Call(edSynKey, uintptr(l.synEditRC.Left), uintptr(l.synEditRC.Top), uintptr(l.synEditRC.w()), uintptr(l.synEditRC.h()), 1)
 			procMoveWindow.Call(edModel, uintptr(l.modelEditRC.Left), uintptr(l.modelEditRC.Top), uintptr(l.modelEditRC.w()), uintptr(l.modelEditRC.h()), 1)
 			procMoveWindow.Call(edNote, uintptr(l.noteEditRC.Left), uintptr(l.noteEditRC.Top), uintptr(l.noteEditRC.w()), uintptr(l.noteEditRC.h()), 1)
@@ -535,26 +506,15 @@ func (a *guiApp) openSettingsDialog() {
 		m.paintFn = func(m *modalState, hdc uintptr, cr winRect, s func(int) int32) {
 			l := calcLayout(cr, s)
 
-			// Card 1: OpenCode Go + Gemini + Synthetic Go API Keys
 			drawRoundBox(hdc, l.c1, 10, colBg, colLine)
-			drawStr(hdc, m.app.fBold, colPurple, T("OpenCode Go • API Key")+" ("+keyStatus+")", winRect{l.c1.Left + l.innerPad, l.c1.Top + 4, l.c1.Right - l.innerPad, l.c1.Top + 22}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+			drawStr(hdc, m.app.fBold, colPurple, T("OpenCode Go • API Key")+" ("+keyStatus+")", winRect{l.c1.Left + l.innerPad, l.c1.Top + 6, l.c1.Right - l.innerPad, l.c1.Top + 26}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 			m.drawButton(hdc, l.saveKeyRC, T("Save key"), "save_key", 0, true, s)
 			if a.st.Ready {
 				m.drawButton(hdc, l.delKeyRC, T("Remove"), "del_key", 0, false, s)
 			}
 
-			drawHLine(hdc, l.c1.Left+l.innerPad, l.c1.Right-l.innerPad, l.y2, colLine)
-			drawStr(hdc, m.app.fBold, colGreen, T("Gemini API Key (Google AI Studio)")+" ("+gemStatus+")", winRect{l.c1.Left + l.innerPad, l.y2 + 4, l.c1.Right - l.innerPad, l.y2 + 22}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
-			m.drawButton(hdc, l.saveGemRC, T("Save key"), "save_gem_key", 0, true, s)
-			if a.st.GeminiReady {
-				m.drawButton(hdc, l.delGemRC, T("Remove"), "del_gem_key", 0, false, s)
-				if l.fetchGemRC.w() >= 80 {
-					m.drawButton(hdc, l.fetchGemRC, "↻ "+T("Fetch Gemini models"), "fetch_gem_models", 0, false, s)
-				}
-			}
-
-			drawHLine(hdc, l.c1.Left+l.innerPad, l.c1.Right-l.innerPad, l.y3, colLine)
-			drawStr(hdc, m.app.fBold, colAmber, T("Synthetic Go • API Key")+" ("+synStatus+")", winRect{l.c1.Left + l.innerPad, l.y3 + 4, l.c1.Right - l.innerPad, l.y3 + 22}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+			drawHLine(hdc, l.c1.Left+l.innerPad, l.c1.Right-l.innerPad, l.halfC1+1, colLine)
+			drawStr(hdc, m.app.fBold, colAmber, T("Synthetic Go • API Key")+" ("+synStatus+")", winRect{l.c1.Left + l.innerPad, l.halfC1 + 5, l.c1.Right - l.innerPad, l.halfC1 + 25}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 			m.drawButton(hdc, l.saveSynRC, T("Save key"), "save_syn_key", 0, true, s)
 			if a.st.SyntheticReady {
 				m.drawButton(hdc, l.delSynRC, T("Remove"), "del_syn_key", 0, false, s)
@@ -659,40 +619,6 @@ func (a *guiApp) openSettingsDialog() {
 			return true
 		}
 
-		saveGemKeyInput := func(requireNonEmpty bool) bool {
-			k := strings.TrimSpace(getWindowText(edGemKey))
-			if k == "" {
-				if requireNonEmpty {
-					gemStatus = T("Enter your API key first.")
-					m.redraw()
-					return false
-				}
-				return true
-			}
-			if len(k) > 4096 || strings.IndexFunc(k, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
-				gemStatus = T("Invalid API key format.")
-				m.redraw()
-				return false
-			}
-			if err := storeGeminiKey(k); err != nil {
-				gemStatus = T("Could not save key: ") + err.Error()
-				m.redraw()
-				return false
-			}
-			a.cfg.GeminiKey = k
-			a.st.GeminiReady = true
-			a.st.mergeGeminiModels(defaultGeminiModels)
-			setWindowText(edGemKey, "")
-			gemStatus = T("Ready")
-			go func(gk string) {
-				if list, err := fetchGeminiModels(gk); err == nil && len(list) > 0 {
-					a.st.mergeGeminiModels(list)
-					a.showToast(fmt.Sprintf(T("Gemini models loaded: %d"), len(list)))
-				}
-			}(k)
-			return true
-		}
-
 		saveSynKeyInput := func(requireNonEmpty bool) bool {
 			k := strings.TrimSpace(getWindowText(edSynKey))
 			if k == "" {
@@ -715,12 +641,12 @@ func (a *guiApp) openSettingsDialog() {
 			}
 			a.cfg.SyntheticKey = k
 			a.st.SyntheticReady = true
-			a.st.mergeGeminiModels(defaultSyntheticModels)
+			a.st.mergeModels(defaultSyntheticModels)
 			setWindowText(edSynKey, "")
 			synStatus = T("Ready")
 			go func(sk string) {
 				if list, err := fetchSyntheticModels(sk); err == nil && len(list) > 0 {
-					a.st.mergeGeminiModels(list)
+					a.st.mergeModels(list)
 					a.showToast(fmt.Sprintf("Synthetic: %d models", len(list)))
 				}
 			}(k)
@@ -748,33 +674,6 @@ func (a *guiApp) openSettingsDialog() {
 				keyStatus = T("Key required")
 				a.showToast(T("API key removed"))
 				m.redraw()
-			case "save_gem_key":
-				if saveGemKeyInput(true) {
-					a.showToast(T("Gemini key saved"))
-					m.redraw()
-				}
-			case "del_gem_key":
-				if err := storeGeminiKey(""); err != nil {
-					gemStatus = T("Could not remove key: ") + err.Error()
-					m.redraw()
-					return
-				}
-				a.cfg.GeminiKey = ""
-				a.st.GeminiReady = false
-				gemStatus = T("Key required")
-				a.showToast(T("Gemini key removed"))
-				m.redraw()
-			case "fetch_gem_models":
-				a.showToast(T("Fetching Gemini models…"))
-				go func(gk string) {
-					list, err := fetchGeminiModels(gk)
-					if err != nil {
-						a.showToast("Gemini: " + err.Error())
-						return
-					}
-					a.st.mergeGeminiModels(list)
-					a.showToast(fmt.Sprintf(T("Gemini models loaded: %d"), len(list)))
-				}(a.cfg.GeminiKey)
 			case "save_syn_key":
 				if saveSynKeyInput(true) {
 					a.showToast(T("Synthetic key saved"))
@@ -799,7 +698,7 @@ func (a *guiApp) openSettingsDialog() {
 						a.showToast("Synthetic: " + err.Error())
 						return
 					}
-					a.st.mergeGeminiModels(list)
+					a.st.mergeModels(list)
 					a.showToast(fmt.Sprintf("Synthetic: %d models", len(list)))
 				}(a.cfg.SyntheticKey)
 			case "pick_model":
@@ -869,7 +768,7 @@ func (a *guiApp) openSettingsDialog() {
 					}
 				}
 			case "save_all":
-				if !saveKeyInput(false) || !saveGemKeyInput(false) || !saveSynKeyInput(false) {
+				if !saveKeyInput(false) || !saveSynKeyInput(false) {
 					return
 				}
 				mod := strings.TrimSpace(getWindowText(edModel))

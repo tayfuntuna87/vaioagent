@@ -57,8 +57,7 @@ const I18N={
   currentVersion:'Current version',latestVersion:'Latest version',
   downloadInstall:'Download & Install',openDownloadPage:'Open Download Page',
   downloadingUpdate:'Downloading update…',updateDemo:'Run via vaio_agent to check for updates.',
-  geminiKeyTitle:'Gemini API Key (Google AI Studio)',fetchGemini:'Fetch Gemini models',fetchFree:'Fetch Free Models',
-  geminiKeySaved:'Gemini key saved',geminiKeyRemoved:'Gemini key removed'
+  fetchFree:'Fetch Free Models'
  },
  zh:{
   closePanel:'关闭侧边栏',newSession:'新建会话',search:'搜索',agents:'智能体',tools:'工具',scheduler:'计划任务',files:'文件',
@@ -417,8 +416,7 @@ const I18N={
   currentVersion:'Mevcut sürüm',latestVersion:'En son sürüm',
   downloadInstall:'İndir ve Kur',openDownloadPage:'İndirme Sayfasını Aç',
   downloadingUpdate:'Güncelleme indiriliyor…',updateDemo:'Güncellemeleri kontrol etmek için vaio_agent ile çalıştır.',
-  geminiKeyTitle:'Gemini API Anahtarı (Google AI Studio)',fetchGemini:'Gemini modellerini çek',fetchFree:'Ücretsiz modelleri çek',
-  geminiKeySaved:'Gemini anahtarı kaydedildi',geminiKeyRemoved:'Gemini anahtarı kaldırıldı'
+  fetchFree:'Ücretsiz modelleri çek'
  }
 }
 const langKey='vaio.lang'
@@ -428,9 +426,8 @@ const t=k=>I18N[lang][k]??I18N.en[k]??k
 const langMeta=()=>LANGS.find(l=>l.code===lang)||LANGS[0]
 const langOptions=()=>LANGS.map(l=>'<option value="'+l.code+'"'+(l.code===lang?' selected':'')+'>'+l.name+'</option>').join('')
 
-let ready=false,geminiReady=false,syntheticReady=false,working=false,cwd='',currentPanel='',modelIDs=['kimi-k3','deepseek-v4.1-flash','glm-5.3','qwen3.8-max']
+let ready=false,syntheticReady=false,working=false,cwd='',currentPanel='',modelIDs=['kimi-k3','deepseek-v4.1-flash','glm-5.3','qwen3.8-max']
 const isSynthetic=id=>{const l=String(id||'').toLowerCase();return l.startsWith('syn:')||l.startsWith('synthetic/')}
-const isGemini=id=>String(id||'').toLowerCase().startsWith('gemini-')
 const isFreeModel=id=>{const l=String(id||'').toLowerCase();return l.endsWith('-free')||l==='big-pickle'}
 function mergeModelList(list){
  if(!Array.isArray(list))return 0
@@ -585,7 +582,7 @@ function draw(){
  $('model').innerHTML=esc(models[s.model]||models[0])+' <span style="opacity:.52;font-size:.82em;font-weight:400">· '+esc(providerLabel(modelIDs[s.model]))+'</span>';$('folder').textContent=(live?cwd:s.folder);$('mode').textContent=t('fullAccess');$('count').textContent=s.steps+' / '+(state.maxSteps||100)+' '+t('steps')
  $('home').hidden=!!s.log.length;$('chat').hidden=!s.log.length;q.value=s.draft
  $('attach').innerHTML=s.files.map((f,i)=>'<button onclick="s.files.splice('+i+',1);draw()">'+esc(f.slice(0,26))+' @X</button>').join('')+(s.agent?'<button onclick="panel(\'agents\')">'+esc(agentNames[s.agent])+' @ChevronDown</button>':'')
- $('chat').innerHTML=s.log.map((m,i)=>{const prov=m.provider||(live?providerLabel(modelIDs[s.model]):'Demo');return '<div class="msg me">'+esc(m.user)+'</div><strong class=purple>Vaio</strong> <small>· '+esc(m.agent||agentNames[s.agent])+' · '+esc(prov)+'</small><div class="msg bot">'+renderMd(m.reply)+(m.code?'<pre><code>'+esc(m.code)+'</code></pre>':'')+(m.pending?'<div class=row><button class=primary onclick="resolveTask(true)">'+esc(t('approve'))+'</button><button class=border onclick="resolveTask(false)">'+esc(t('reject'))+'</button></div>':'<div class=msg-actions><button title="'+esc(t('copy'))+'" onclick="copyMsg('+i+')">@Copy</button><button title="'+esc(t('editAgain'))+'" onclick="fill(s.log['+i+'].user)">@Pencil</button></div>')+'</div>'}).join('')
+ $('chat').innerHTML=s.log.map((m,i)=>{const prov=m.provider||(live?providerLabel(modelIDs[s.model]):'Demo');const bodyHtml=(working&&i===s.log.length-1)?'<pre style="font-size:11.5px;line-height:1.45;color:#b8b4cc;margin:0;padding:8px 10px">'+esc(m.reply)+'</pre>':renderMd(m.reply);return '<div class="msg me">'+esc(m.user)+'</div><strong class=purple>Vaio</strong> <small>· '+esc(m.agent||agentNames[s.agent])+' · '+esc(prov)+'</small><div class="msg bot">'+bodyHtml+(m.code?'<pre><code>'+esc(m.code)+'</code></pre>':'')+(m.pending?'<div class=row><button class=primary onclick="resolveTask(true)">'+esc(t('approve'))+'</button><button class=border onclick="resolveTask(false)">'+esc(t('reject'))+'</button></div>':'<div class=msg-actions><button title="'+esc(t('copy'))+'" onclick="copyMsg('+i+')">@Copy</button><button title="'+esc(t('editAgain'))+'" onclick="fill(s.log['+i+'].user)">@Pencil</button></div>')+'</div>'}).join('')
  $('stage').scrollTop=$('stage').scrollHeight
 }
 async function copyMsg(i){try{await navigator.clipboard.writeText(s.log[i].code||s.log[i].reply);toast(t('copied'))}catch{toast(t('clipboardDenied'))}}
@@ -691,7 +688,7 @@ function panel(id){
  let x=''
  switch(id){
  case 'search':x='<input autofocus placeholder="'+esc(t('searchPlaceholder'))+'" oninput="document.getElementById(\'results\').innerHTML=recent(this.value)"><div id=results>'+recent()+'</div>';break
- case 'model':{const list=models;x=(live?'<div class=row style="margin-bottom:10px;flex-wrap:wrap">'+(geminiReady?'<button class=border onclick="loadGeminiModels(false)">↻ '+esc(t('fetchGemini'))+'</button>':'')+(syntheticReady?'<button class=border onclick="loadSyntheticModels(false)">↻ Fetch Synthetic models</button>':'')+'<button class=border onclick="loadFreeModels(false)">↻ '+esc(t('fetchFree'))+'</button></div>':'')+list.map((n,i)=>{const loc=findLocal(modelIDs[i]);const prov=providerLabel(modelIDs[i]);const sub=(s.model===i?'✓ '+t('selected')+' · ':'')+(loc?loc.base_url+' · '+modelIDs[i]:modelIDs[i]);const label=n+' · '+prov;return loc?'<div class=row>'+item(label,sub,'s.model='+i+';badge();done()')+'<button title="Delete" onclick="delLocalModel('+esc(JSON.stringify(modelIDs[i]))+')">@Trash2</button></div>':item(label,sub,'s.model='+i+';badge();done()')}).join('')+'<div class=row style="margin-top:12px"><input id=customModel style="margin:0" placeholder="Custom model ID…"><button class=primary onclick="useCustomModel()">Use</button></div>'+(live?'<div class=providerbox style="margin-top:14px"><strong>Local / Custom LLM Server</strong><small id=localStatus>Start your local server first, enter IP:port, click Detect model, then Add & select.</small><label for=localName>Display name (e.g. Qwen4 Local)</label><input id=localName style="margin:4px 0 8px" placeholder="Qwen4 Local"><label for=localAddr>Server IP:Port or URL</label><input id=localAddr style="margin:4px 0 8px" placeholder="127.0.0.1:1235"><label for=localModelId>Model ID (optional, auto-detected)</label><input id=localModelId style="margin:4px 0 8px" placeholder="qwen4-35b-a3b"><label for=localKey>API key (optional)</label><input id=localKey type=password style="margin:4px 0 8px" placeholder="Leave empty for local servers"><div class=row><button class=border onclick="detectLocalModel()">Detect model</button><button class=primary onclick="addLocalModel()">Add & select</button></div></div>':'');break}
+ case 'model':{const list=models;x=(live?'<div class=row style="margin-bottom:10px;flex-wrap:wrap">'+(syntheticReady?'<button class=border onclick="loadSyntheticModels(false)">↻ Fetch Synthetic models</button>':'')+'<button class=border onclick="loadFreeModels(false)">↻ '+esc(t('fetchFree'))+'</button></div>':'')+list.map((n,i)=>{const loc=findLocal(modelIDs[i]);const prov=providerLabel(modelIDs[i]);const sub=(s.model===i?'✓ '+t('selected')+' · ':'')+(loc?loc.base_url+' · '+modelIDs[i]:modelIDs[i]);const label=n+' · '+prov;return loc?'<div class=row>'+item(label,sub,'s.model='+i+';badge();done()')+'<button title="Delete" onclick="delLocalModel('+esc(JSON.stringify(modelIDs[i]))+')">@Trash2</button></div>':item(label,sub,'s.model='+i+';badge();done()')}).join('')+'<div class=row style="margin-top:12px"><input id=customModel style="margin:0" placeholder="Custom model ID…"><button class=primary onclick="useCustomModel()">Use</button></div>'+(live?'<div class=providerbox style="margin-top:14px"><strong>Local / Custom LLM Server</strong><small id=localStatus>Start your local server first, enter IP:port, click Detect model, then Add & select.</small><label for=localName>Display name (e.g. Qwen4 Local)</label><input id=localName style="margin:4px 0 8px" placeholder="Qwen4 Local"><label for=localAddr>Server IP:Port or URL</label><input id=localAddr style="margin:4px 0 8px" placeholder="127.0.0.1:1235"><label for=localModelId>Model ID (optional, auto-detected)</label><input id=localModelId style="margin:4px 0 8px" placeholder="qwen4-35b-a3b"><label for=localKey>API key (optional)</label><input id=localKey type=password style="margin:4px 0 8px" placeholder="Leave empty for local servers"><div class=row><button class=border onclick="detectLocalModel()">Detect model</button><button class=primary onclick="addLocalModel()">Add & select</button></div></div>':'');break}
  case 'agents':{const list=t('agentNames'),descs=t('agentDescs');x=list.map((n,i)=>item(n,(s.agent===i?'✓ '+t('selected')+' · ':'')+descs[i],'s.agent='+i+';done()')).join('');break}
  case 'tools':x=tools.map((n,i)=>item(n,(state.disabled.includes(i)?t('off'):t('on'))+' · '+t('toolDescs')[i],'state.disabled=state.disabled.includes('+i+')?state.disabled.filter(n=>n!=='+i+'):state.disabled.concat('+i+');persist();panel("tools")')).join('');break
  case 'scheduler':x='<small>'+esc(t('schedulerNote'))+'</small><input id=job placeholder="'+esc(t('jobPlaceholder'))+'"><input type=time id=hour value="09:00"><button class=primary onclick="addJob()">'+esc(t('addPlan'))+'</button>'+state.jobs.map((j,i)=>'<div class=row>'+item(j.v,t('daily')+' · '+j.time+' · '+t('openDraft'),'fill(state.jobs['+i+'].v)')+'<button title="'+esc(t('delete'))+'" onclick="state.jobs.splice('+i+',1);persist();panel(\'scheduler\')">@Trash2</button></div>').join('');break
@@ -715,7 +712,6 @@ d.onclick=e=>{if(e.target===d&&e.clientX<d.getBoundingClientRect().left||e.targe
 
 function providerBox(){
  return '<div class=providerbox><strong>OpenCode Go</strong><small id=keyInfo>'+(live?(ready?t('keyDefined'):t('keyMissing')):t('keyDemo'))+'</small><label for=apiKey>'+esc(t('apiKey'))+'</label><input id=apiKey type=password autocomplete=off spellcheck=false maxlength=4096 placeholder="••••••••••••••••" '+(!live?'disabled':'')+'><div class=row><button class=primary id=store '+(!live?'disabled':'')+' onclick="changeKey(false)">'+esc(t('saveKey'))+'</button>'+(live&&ready?'<button onclick="changeKey(true)">'+esc(t('remove'))+'</button>':'')+'</div><small>'+(live?t('keyStorageNote'):t('demoNoKey'))+'</small></div>'
- +'<div class=providerbox><strong>'+esc(t('geminiKeyTitle'))+'</strong><small id=gemKeyInfo>'+(live?(geminiReady?t('keyDefined'):t('keyMissing')):t('keyDemo'))+'</small><label for=gemApiKey>Gemini API Key</label><input id=gemApiKey type=password autocomplete=off spellcheck=false maxlength=4096 placeholder="AIza…" '+(!live?'disabled':'')+'><div class=row><button class=primary '+(!live?'disabled':'')+' onclick="changeGeminiKey(false)">'+esc(t('saveKey'))+'</button>'+(live&&geminiReady?'<button onclick="changeGeminiKey(true)">'+esc(t('remove'))+'</button><button class=border onclick="loadGeminiModels(false)">↻ '+esc(t('fetchGemini'))+'</button>':'')+'</div></div>'
  +'<div class=providerbox><strong>Synthetic Go</strong><small id=synKeyInfo>'+(live?(syntheticReady?t('keyDefined'):t('keyMissing')):t('keyDemo'))+'</small><label for=synApiKey>Synthetic API Key</label><input id=synApiKey type=password autocomplete=off spellcheck=false maxlength=4096 placeholder="syn_…" '+(!live?'disabled':'')+'><div class=row><button class=primary '+(!live?'disabled':'')+' onclick="changeSyntheticKey(false)">'+esc(t('saveKey'))+'</button>'+(live&&syntheticReady?'<button onclick="changeSyntheticKey(true)">'+esc(t('remove'))+'</button><button class=border onclick="loadSyntheticModels(false)">↻ Fetch Synthetic models</button>':'')+'</div></div>'
 }
 async function changeSyntheticKey(remove){
@@ -736,24 +732,6 @@ async function loadSyntheticModels(silent){
   if(r&&Array.isArray(r.models)){mergeModelList(r.models);if(!silent)toast('Synthetic: '+r.models.length+' models');if(currentPanel==='model')panel('model')}
  }catch(e){if(!silent)toast(e.message)}
 }
-async function changeGeminiKey(remove){
- let field=$('gemApiKey'),value=field.value.trim()
- if(!remove&&!value){$('gemKeyInfo').textContent=t('enterKeyFirst');return}
- field.value=''
- try{
-  geminiReady=(await api({action:'gemini_key',key:remove?'':value})).gemini_ready
-  badge()
-  toast(remove?t('geminiKeyRemoved'):t('geminiKeySaved'))
-  if(geminiReady)await loadGeminiModels(false)
-  if(currentPanel==='settings')panel('settings')
- }catch(e){toast(e.message)}
-}
-async function loadGeminiModels(silent){
- try{
-  const r=await api({action:'gemini_models'})
-  if(r&&Array.isArray(r.models)){mergeModelList(r.models);if(!silent)toast('Gemini: '+r.models.length+' models');if(currentPanel==='model')panel('model')}
- }catch(e){if(!silent)toast(e.message)}
-}
 async function loadFreeModels(silent){
  try{
   const r=await api({action:'free_models'})
@@ -765,11 +743,11 @@ async function api(data){
  if(!r.ok)throw Error(await r.text())
  return r.json()
 }
-function providerLabel(id){return findLocal(id)?'Local LLM':(isSynthetic(id)?'Synthetic':(isGemini(id)?'Gemini':(isFreeModel(id)?'OpenCode Free':'OpenCode Go')))}
+function providerLabel(id){return findLocal(id)?'Local LLM':(isSynthetic(id)?'Synthetic':(isFreeModel(id)?'OpenCode Free':'OpenCode Go'))}
 function badge(){
  const curId=(s&&modelIDs[s.model])||''
- const isL=!!findLocal(curId),isS=!isL&&isSynthetic(curId),isG=!isL&&!isS&&isGemini(curId),isF=!isL&&!isS&&!isG&&isFreeModel(curId)
- const ok=isL?true:(isS?syntheticReady:(isG?geminiReady:(isF?true:ready)))
+ const isL=!!findLocal(curId),isS=!isL&&isSynthetic(curId),isF=!isL&&!isS&&isFreeModel(curId)
+ const ok=isL?true:(isS?syntheticReady:(isF?true:ready))
  const lbl=providerLabel(curId)
  const sp=document.querySelector('.provider span');if(sp)sp.textContent=lbl
  document.querySelector('.provider small').textContent=ok?t('ready'):t('keyRequired')
@@ -813,7 +791,7 @@ async function changeKey(remove){
 }
 async function executeTask(v){
  const curId=modelIDs[s.model]||''
- const provOk=findLocal(curId)?true:(isSynthetic(curId)?syntheticReady:(isGemini(curId)?geminiReady:(isFreeModel(curId)?true:ready)))
+ const provOk=findLocal(curId)?true:(isSynthetic(curId)?syntheticReady:(isFreeModel(curId)?true:ready))
  if(!provOk)return panel('settings')
  if(working)return toast(t('busy'))
  working=true
@@ -840,8 +818,7 @@ async function init(){
  if(live){
  document.title='Vaio Agent'
  $('btnAttach').hidden=true
- try{const info=await api({action:'status'});cwd=info.cwd;ready=info.ready;geminiReady=!!info.gemini_ready;syntheticReady=!!info.synthetic_ready;badge()
- if(geminiReady)loadGeminiModels(true)
+ try{const info=await api({action:'status'});cwd=info.cwd;ready=info.ready;syntheticReady=!!info.synthetic_ready;badge()
  if(syntheticReady)loadSyntheticModels(true)
  loadFreeModels(true)
  if(info.max_steps)state.maxSteps=info.max_steps
@@ -870,7 +847,7 @@ async function init(){
   }else state.items[0].model=modelIDs.indexOf(info.model)
  }catch{state.items[0].model=modelIDs.indexOf(info.model)}
  hydrating=false
- draw();badge();if(!ready&&!geminiReady&&!syntheticReady)panel('settings')
+ draw();badge();if(!ready&&!syntheticReady)panel('settings')
  }catch(e){toast(t('connFailed'))}
  }else draw()
 }
