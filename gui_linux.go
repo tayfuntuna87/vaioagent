@@ -114,6 +114,12 @@ type linGUIApp struct {
 	chatSelecting bool
 	mdCache       map[mdCacheKey]mdCacheVal
 
+	// Skills popup & pending attachments
+	slashItems    []Skill
+	pendingImages []string
+	pendingDocs   []string
+	pendingNames  []string
+
 	dirty      bool
 	dirtyEdit  bool
 	dirtyCaret bool
@@ -764,6 +770,7 @@ func (a *linGUIApp) handleKeyPress(ev xEvent) {
 		a.caretOn = true
 		if changed && ed == a.inputEdit {
 			a.st.current().Draft = ed.String()
+			a.checkSlashPopup()
 		}
 		if submitted {
 			if a.modal != nil {
@@ -1472,6 +1479,16 @@ func (a *linGUIApp) paintInputBar(img *image.RGBA, rc linRect, s func(int) int) 
 	lDrawStr(img, a.fonts.small, lColText, cwdLabel, linRect{fRC.L + s(8), fRC.T, fRC.R - s(8), fRC.B}, alignLeft, true)
 	a.addHit(fRC, "workspace", 0)
 
+	attLabel := "Attach"
+	if len(a.pendingNames) > 0 {
+		attLabel = fmt.Sprintf("Attach (%d)", len(a.pendingNames))
+	}
+	attW := lMeasureWidth(a.fonts.small, attLabel) + s(18)
+	attRC := linRect{fRC.R + s(6), rc.T + s(3), fRC.R + s(6) + attW, rc.B - s(3)}
+	lDrawRoundBox(img, attRC, s(7), lColSide, lColLine)
+	lDrawStr(img, a.fonts.small, lColText, attLabel, attRC, alignCenter, true)
+	a.addHit(attRC, "attach", 0)
+
 	sendW := s(76)
 	sendRC := linRect{rc.R - sendW, rc.T + s(2), rc.R, rc.B - s(2)}
 	sendBg := lColPurple
@@ -1505,7 +1522,7 @@ func (a *linGUIApp) paintInputBar(img *image.RGBA, rc linRect, s func(int) int) 
 		mW = rc.W() * 46 / 100
 	}
 	mRC := linRect{sendRC.L - mW - s(8), rc.T + s(3), sendRC.L - s(8), rc.B - s(3)}
-	if mRC.L > fRC.R+s(6) {
+	if mRC.L > attRC.R+s(6) {
 		lDrawRoundBox(img, mRC, s(7), lColSide, lColLine)
 		if mProv != "" && mW > provW+s(48) {
 			pillRC := linRect{mRC.R - provW - s(18), mRC.T + s(4), mRC.R - s(18), mRC.B - s(4)}
@@ -1635,6 +1652,8 @@ func (a *linGUIApp) handleAction(action string, idx int) {
 		a.openSchedulerModal()
 	case "files", "workspace":
 		a.openFilesModal()
+	case "attach":
+		a.openAttachModal()
 	case "lang_menu":
 		a.showLanguagePopup()
 	case "session_info":
@@ -1826,7 +1845,119 @@ func (a *linGUIApp) handlePopupAction(action string, idx int) {
 		a.exportCurrentSession(true)
 	case "ctx_export_json":
 		a.exportCurrentSession(false)
+	case "pick_slash":
+		if idx >= 0 && idx < len(a.slashItems) {
+			txt := "/" + a.slashItems[idx].Name + " "
+			a.inputEdit.SetText(txt)
+			a.st.current().Draft = txt
+			a.dirty = true
+		}
 	}
+}
+
+func (a *linGUIApp) checkSlashPopup() {
+	if a.modal != nil {
+		return
+	}
+	v := a.inputEdit.String()
+	if !strings.HasPrefix(v, "/") || strings.Contains(v, " ") || strings.Contains(v, "\n") {
+		if a.popup != nil {
+			a.popup = nil
+			a.dirty = true
+		}
+		return
+	}
+	hits := filterSkills(strings.TrimPrefix(v, "/"))
+	if len(hits) == 0 {
+		a.popup = nil
+		a.dirty = true
+		return
+	}
+	a.slashItems = hits
+	var items []linMenuItem
+	for i, sk := range hits {
+		label := "/" + sk.Name
+		if !sk.Builtin {
+			label += " [learned]"
+		}
+		items = append(items, linMenuItem{label: label, action: "pick_slash", idx: i})
+	}
+	py := a.h - a.st.scale(150+len(items)*26)
+	if py < a.st.scale(40) {
+		py = a.st.scale(40)
+	}
+	px := a.st.scale(20)
+	if a.st.Sidebar && !a.focusMode {
+		px = a.sideRect.R + a.st.scale(20)
+	}
+	a.showPopupMenu(px, py, items)
+	a.dirty = true
+}
+
+func (a *linGUIApp) openAttachModal() {
+	s := a.st.scale
+	ed := newLinTextEdit("", false, false, "/path/to/photo.png or document.txt")
+	m := &linModal{
+		kind:      "attach",
+		title:     T("Attach file"),
+		w:         s(520),
+		h:         s(230),
+		edits:     []*linTextEdit{ed},
+		focusEdit: 0,
+	}
+	doAttach := func() {
+		p := strings.TrimSpace(ed.String())
+		if p == "" {
+			a.modal = nil
+			return
+		}
+		doc, img, name, err := loadAttachmentFile(p)
+		if err != nil {
+			a.showToast(err.Error())
+			return
+		}
+		if img != "" {
+			a.pendingImages = append(a.pendingImages, img)
+		}
+		if doc != "" {
+			a.pendingDocs = append(a.pendingDocs, doc)
+		}
+		a.pendingNames = append(a.pendingNames, name)
+		a.modal = nil
+		a.dirty = true
+		a.showToast("Attached: " + name)
+	}
+	m.submitFn = func(mod *linModal) { doAttach() }
+	m.paintFn = func(mod *linModal, img *image.RGBA, rc linRect, s func(int) int) {
+		pad := s(16)
+		y := rc.T + pad
+		lDrawStr(img, a.fonts.small, lColDim, "Image (PNG/JPG/WEBP) or text document path:", linRect{rc.L + pad, y, rc.R - pad, y + s(20)}, alignLeft, true)
+		y += s(26)
+		ed.rc = linRect{rc.L + pad, y, rc.R - pad, y + s(32)}
+		ed.draw(img, a.fonts.body, mod.focusEdit == 0, a.caretOn, true)
+		y += s(46)
+		btnW := s(100)
+		a.drawModalBtn(mod, img, linRect{rc.R - pad - btnW, y, rc.R - pad, y + s(32)}, "Attach", "do_attach", 0, true, s)
+		if len(a.pendingNames) > 0 {
+			a.drawModalBtn(mod, img, linRect{rc.L + pad, y, rc.L + pad + s(110), y + s(32)}, "Clear all", "clear_att", 0, false, s)
+		}
+	}
+	m.clickFn = func(mod *linModal, action string, idx int) {
+		switch action {
+		case "close":
+			a.modal = nil
+		case "do_attach":
+			doAttach()
+		case "clear_att":
+			a.pendingImages = nil
+			a.pendingDocs = nil
+			a.pendingNames = nil
+			a.modal = nil
+			a.dirty = true
+		}
+	}
+	a.modal = m
+	a.dirty = true
 }
 
 func (a *linGUIApp) exportCurrentSession(md bool) {
@@ -1862,47 +1993,63 @@ func (a *linGUIApp) exportCurrentSession(md bool) {
 
 func (a *linGUIApp) submitInput() {
 	v := strings.TrimSpace(a.inputEdit.String())
-	if v == "" {
+	if v == "" && len(a.pendingImages) == 0 && len(a.pendingDocs) == 0 {
 		return
 	}
+	a.popup = nil
+	fullText := v
 	if strings.HasPrefix(v, "/") {
-		a.inputEdit.SetText("")
-		a.st.current().Draft = ""
 		parts := strings.SplitN(v, " ", 2)
 		cmd := parts[0]
 		arg := ""
 		if len(parts) > 1 {
 			arg = strings.TrimSpace(parts[1])
 		}
-		switch cmd {
-		case "/clear":
-			if !a.st.Working {
-				a.st.clearSession(a.st.Active)
-				a.scrollY = 0
-				a.saveSessions()
-				a.showToast(T("Session cleared"))
+		if expanded, _, ok := expandSkillInput(v); ok {
+			fullText = expanded
+		} else {
+			a.inputEdit.SetText("")
+			a.st.current().Draft = ""
+			switch cmd {
+			case "/clear":
+				if !a.st.Working {
+					a.st.clearSession(a.st.Active)
+					a.scrollY = 0
+					a.saveSessions()
+					a.showToast(T("Session cleared"))
+				}
+			case "/exit", "/quit":
+				a.handleAction("close_tab", a.st.Active)
+			case "/save":
+				md := strings.HasSuffix(strings.ToLower(arg), ".md") || arg == ""
+				a.exportCurrentSession(md)
+			case "/model":
+				if arg != "" {
+					idx := a.st.ensureModel(arg)
+					a.st.current().Model = idx
+					a.cfg.Model = a.st.ModelIDs[idx]
+					a.savePrefs()
+					a.showToast(T("Model: ") + a.st.Models[idx])
+				} else {
+					a.openModelsModal()
+				}
+			case "/skills":
+				a.openInfoModal("Skills", formatSkillsSummary())
+			case "/learn":
+				nm, pr, _ := strings.Cut(arg, " ")
+				sk, err := saveUserSkill(nm, "", pr)
+				if err != nil {
+					a.showToast("Usage: /learn <name> <instructions>")
+				} else {
+					a.showToast("Learned /" + sk.Name)
+				}
+			case "/auto":
+				a.handleAction("mode", 0)
+			default:
+				a.openInfoModal(T("Commands"), formatSkillsSummary())
 			}
-		case "/exit", "/quit":
-			a.handleAction("close_tab", a.st.Active)
-		case "/save":
-			md := strings.HasSuffix(strings.ToLower(arg), ".md") || arg == ""
-			a.exportCurrentSession(md)
-		case "/model":
-			if arg != "" {
-				idx := a.st.ensureModel(arg)
-				a.st.current().Model = idx
-				a.cfg.Model = a.st.ModelIDs[idx]
-				a.savePrefs()
-				a.showToast(T("Model: ") + a.st.Models[idx])
-			} else {
-				a.openModelsModal()
-			}
-		case "/auto":
-			a.handleAction("mode", 0)
-		default:
-			a.openInfoModal(T("Commands"), T("/model <name>   Switch model\n/clear          Clear session\n/save [.md]     Export session\n/auto           Access mode info\n/exit           Close tab\n\nShortcuts:\nCtrl+N New · Ctrl+W Close · Ctrl+K Search\nCtrl+, Settings · Ctrl+B Sidebar\nCtrl++ / Ctrl+- / Ctrl+0 UI scale\nF11 / Esc Focus Mode"))
+			return
 		}
-		return
 	}
 
 	if !a.st.activeProviderReady() {
@@ -1914,12 +2061,39 @@ func (a *linGUIApp) submitInput() {
 		return
 	}
 
+	imgs := append([]string(nil), a.pendingImages...)
+	docs := append([]string(nil), a.pendingDocs...)
+	names := append([]string(nil), a.pendingNames...)
+	a.pendingImages = nil
+	a.pendingDocs = nil
+	a.pendingNames = nil
+	if len(docs) > 0 {
+		if fullText != "" {
+			fullText += "\n\n"
+		}
+		fullText += strings.Join(docs, "\n\n")
+	}
+	if fullText == "" && len(imgs) > 0 {
+		fullText = "Inspect the attached image(s)."
+	}
+	displayUser := v
+	if displayUser == "" {
+		displayUser = "(attachment)"
+	}
+	if len(names) > 0 {
+		displayUser += "\n📎 " + strings.Join(names, ", ")
+	}
+
 	cur := a.st.current()
 	if len(cur.Log) == 0 {
-		cur.Name = sessionTitleFromPrompt(v)
+		titleSrc := v
+		if titleSrc == "" {
+			titleSrc = "Attachment"
+		}
+		cur.Name = sessionTitleFromPrompt(titleSrc)
 	}
 	cur.Log = append(cur.Log, uiMsg{
-		User:     v,
+		User:     displayUser,
 		Agent:    defaultAgents[cur.Agent],
 		Provider: a.st.activeProviderName(),
 		Reply:    T("Working…"),
@@ -1943,7 +2117,7 @@ func (a *linGUIApp) submitInput() {
 		hist = []message{{Role: "system", Content: instructions + " " + profile}}
 	}
 	startLen := len(hist)
-	hist = append(hist, message{Role: "user", Content: v})
+	hist = append(hist, message{Role: "user", Content: fullText, Images: imgs})
 	disCopy := map[string]bool{}
 	for k, val := range a.st.Disabled {
 		if val {

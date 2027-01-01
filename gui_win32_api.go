@@ -103,6 +103,7 @@ var (
 	procGetDeviceCaps      = dllGdi32.NewProc("GetDeviceCaps")
 
 	procGetSaveFileNameW   = dllComdlg32.NewProc("GetSaveFileNameW")
+	procGetOpenFileNameW   = dllComdlg32.NewProc("GetOpenFileNameW")
 	procSHBrowseForFolderW = dllShell32.NewProc("SHBrowseForFolderW")
 	procSHGetPathFromIDW   = dllShell32.NewProc("SHGetPathFromIDListW")
 	procCoTaskMemFree      = dllOle32.NewProc("CoTaskMemFree")
@@ -633,6 +634,26 @@ func saveFileDialog(hwnd uintptr, defaultName string, md bool) (string, bool) {
 	ofn.Flags = ofnOverwritePrompt | ofnNoChangeDir | ofnPathMustExist
 	ofn.LpstrDefExt = u16(defExt)
 	ok, _, _ := procGetSaveFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
+	if ok == 0 {
+		return "", false
+	}
+	return syscall.UTF16ToString(buf), true
+}
+
+func openAttachFileDialog(hwnd uintptr, title string) (string, bool) {
+	buf := make([]uint16, 1024)
+	filter := "Images & Docs (*.png;*.jpg;*.jpeg;*.webp;*.gif;*.txt;*.md;*.go;*.json;*.py;*.js;*.csv;*.log)\x00*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.txt;*.md;*.go;*.json;*.py;*.js;*.csv;*.log;*.xml;*.yaml;*.yml;*.html;*.css\x00" + T("All files") + " (*.*)\x00*.*\x00\x00"
+	filterBuf := utf16.Encode([]rune(filter))
+	var ofn openFileNameW
+	ofn.LStructSize = uint32(unsafe.Sizeof(ofn))
+	ofn.HwndOwner = hwnd
+	ofn.LpstrFilter = &filterBuf[0]
+	ofn.NFilterIndex = 1
+	ofn.LpstrFile = &buf[0]
+	ofn.NMaxFile = uint32(len(buf))
+	ofn.LpstrTitle = u16(title)
+	ofn.Flags = ofnNoChangeDir | ofnPathMustExist
+	ok, _, _ := procGetOpenFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
 	if ok == 0 {
 		return "", false
 	}

@@ -26,7 +26,7 @@ func TestAgent(t *testing.T) {
 		if r.Header.Get("x-opencode-session") == "" || r.UserAgent() != "vaio-agent/1.0" {
 			t.Error("missing routing headers")
 		}
-		if json.NewDecoder(r.Body).Decode(&req) != nil || len(req.Tools) != 4 || r.Header.Get("Authorization") != "Bearer test" || r.URL.Path != "/chat/completions" {
+		if json.NewDecoder(r.Body).Decode(&req) != nil || len(req.Tools) != 5 || r.Header.Get("Authorization") != "Bearer test" || r.URL.Path != "/chat/completions" {
 			t.Error("request")
 		}
 		i++
@@ -101,7 +101,7 @@ func TestAbsoluteFileAccess(t *testing.T) {
 
 func TestCompleteOmitsEmptyTools(t *testing.T) {
 	oldDisabled := disabled
-	disabled = map[string]bool{"read_file": true, "list_dir": true, "write_file": true, "run_shell": true}
+	disabled = map[string]bool{"read_file": true, "list_dir": true, "write_file": true, "run_shell": true, "save_skill": true}
 	defer func() { disabled = oldDisabled }()
 	oldClient := client
 	defer func() { client = oldClient }()

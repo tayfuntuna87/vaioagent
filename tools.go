@@ -15,7 +15,13 @@ import (
 
 func definitions() []any {
 	var all []any
-	for _, spec := range [][]string{{"read_file", "Read UTF-8 file", "path"}, {"list_dir", "List folder entries and sizes", "path"}, {"write_file", "Write UTF-8 file", "path", "content"}, {"run_shell", "Run a shell command", "command"}} {
+	for _, spec := range [][]string{
+		{"read_file", "Read UTF-8 file", "path"},
+		{"list_dir", "List folder entries and sizes", "path"},
+		{"write_file", "Write UTF-8 file", "path", "content"},
+		{"run_shell", "Run a shell command", "command"},
+		{"save_skill", "Learn and save a reusable /skill workflow for future use", "name", "description", "prompt"},
+	} {
 		p := map[string]any{}
 		for _, k := range spec[2:] {
 			p[k] = map[string]string{"type": "string"}
@@ -60,11 +66,18 @@ func run(a call) (string, error) {
 		return "", fmt.Errorf("araç kapalı")
 	}
 	var x struct {
-		Path, Command string
-		Content       *string
+		Path, Command, Name, Description, Prompt string
+		Content                                  *string
 	}
 	if json.Unmarshal([]byte(a.Function.Arguments), &x) != nil {
 		return "", fmt.Errorf("geçersiz parametre")
+	}
+	if a.Function.Name == "save_skill" {
+		sk, err := saveUserSkill(x.Name, x.Description, x.Prompt)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Skill saved as /%s — %s", sk.Name, sk.Description), nil
 	}
 	if a.Function.Name == "run_shell" {
 		if x.Command == "" {
