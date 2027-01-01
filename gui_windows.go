@@ -98,6 +98,11 @@ type guiApp struct {
 	progText  string
 	doneRes   *guiTaskResult
 	activeSID string
+
+	// Pending attachments
+	pendingImages []string
+	pendingDocs   []string
+	pendingNames  []string
 }
 
 type guiTaskResult struct {
@@ -1096,6 +1101,17 @@ func (a *guiApp) paintInputBar(hdc uintptr, rc winRect, s func(int) int32) {
 	drawStr(hdc, a.fSmall, colText, cwdLabel, winRect{fRC.Left + s(8), fRC.Top, fRC.Right - s(8), fRC.Bottom}, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 	a.addHit(fRC, "workspace", 0, idcHand)
 
+	// Attach button
+	attLabel := "Attach"
+	if len(a.pendingNames) > 0 {
+		attLabel = fmt.Sprintf("Attach (%d)", len(a.pendingNames))
+	}
+	attW := measureStrWidth(hdc, a.fSmall, attLabel) + s(18)
+	attRC := winRect{fRC.Right + s(6), rc.Top + s(3), fRC.Right + s(6) + attW, rc.Bottom - s(3)}
+	drawRoundBox(hdc, attRC, s(7), colSide, colLine)
+	drawStr(hdc, a.fSmall, colText, attLabel, attRC, dtCenter|dtVCenter|dtSingleLine)
+	a.addHit(attRC, "attach", 0, idcHand)
+
 	// Right: Send button
 	sendW := s(74)
 	sendRC := winRect{rc.Right - sendW, rc.Top + s(2), rc.Right, rc.Bottom - s(2)}
@@ -1127,7 +1143,7 @@ func (a *guiApp) paintInputBar(hdc uintptr, rc winRect, s func(int) int32) {
 		mW = rc.w() * 46 / 100
 	}
 	mRC := winRect{sendRC.Left - mW - s(8), rc.Top + s(3), sendRC.Left - s(8), rc.Bottom - s(3)}
-	if mRC.Left > fRC.Right+s(6) {
+	if mRC.Left > attRC.Right+s(6) {
 		drawRoundBox(hdc, mRC, s(7), colSide, colLine)
 		drawStr(hdc, a.fSmall, colText, mName+" ▾", winRect{mRC.Left + s(8), mRC.Top, mRC.Right - s(8), mRC.Bottom}, dtCenter|dtVCenter|dtSingleLine|dtEndEllipsis)
 		a.addHit(mRC, "models", 0, idcHand)
@@ -1260,6 +1276,23 @@ func (a *guiApp) handleAction(action string, idx int) {
 		a.openSchedulerDialog()
 	case T("Files"), "workspace":
 		a.openFilesDialog()
+	case "attach":
+		if p, ok := openAttachFileDialog(a.hwnd, "Attach photo or document"); ok {
+			doc, img, name, err := loadAttachmentFile(p)
+			if err != nil {
+				a.showToast(err.Error())
+			} else {
+				if img != "" {
+					a.pendingImages = append(a.pendingImages, img)
+				}
+				if doc != "" {
+					a.pendingDocs = append(a.pendingDocs, doc)
+				}
+				a.pendingNames = append(a.pendingNames, name)
+				a.showToast("Attached: " + name)
+				a.redraw()
+			}
+		}
 	case "lang_menu":
 		a.showLanguageMenu()
 	case "session_info":
@@ -1405,48 +1438,63 @@ func (a *guiApp) exportCurrentSession(md bool) {
 
 func (a *guiApp) submitInput() {
 	v := strings.TrimSpace(getWindowText(a.edit))
-	if v == "" {
+	if v == "" && len(a.pendingImages) == 0 && len(a.pendingDocs) == 0 {
 		procSetFocus.Call(a.edit)
 		return
 	}
+	fullText := v
 	if strings.HasPrefix(v, "/") {
-		setWindowText(a.edit, "")
-		a.st.current().Draft = ""
 		parts := strings.SplitN(v, " ", 2)
 		cmd := parts[0]
 		arg := ""
 		if len(parts) > 1 {
 			arg = strings.TrimSpace(parts[1])
 		}
-		switch cmd {
-		case "/clear":
-			if !a.st.Working {
-				a.st.clearSession(a.st.Active)
-				a.scrollY = 0
-				a.saveSessions()
-				a.showToast(T("Session cleared"))
+		if expanded, _, ok := expandSkillInput(v); ok {
+			fullText = expanded
+		} else {
+			setWindowText(a.edit, "")
+			a.st.current().Draft = ""
+			switch cmd {
+			case "/clear":
+				if !a.st.Working {
+					a.st.clearSession(a.st.Active)
+					a.scrollY = 0
+					a.saveSessions()
+					a.showToast(T("Session cleared"))
+				}
+			case "/exit", "/quit":
+				a.handleAction("close_tab", a.st.Active)
+			case "/save":
+				md := strings.HasSuffix(strings.ToLower(arg), ".md") || arg == ""
+				a.exportCurrentSession(md)
+			case "/model":
+				if arg != "" {
+					idx := a.st.ensureModel(arg)
+					a.st.current().Model = idx
+					a.cfg.Model = a.st.ModelIDs[idx]
+					a.savePrefs()
+					a.showToast(T("Model: ") + a.st.Models[idx])
+				} else {
+					a.openModelsDialog()
+				}
+			case "/skills":
+				showMsgBox(a.hwnd, "Skills", formatSkillsSummary(), mbOK|mbIconInfo)
+			case "/learn":
+				nm, pr, _ := strings.Cut(arg, " ")
+				sk, err := saveUserSkill(nm, "", pr)
+				if err != nil {
+					a.showToast("Usage: /learn <name> <instructions>")
+				} else {
+					a.showToast("Learned /" + sk.Name)
+				}
+			case "/auto":
+				a.handleAction("mode", 0)
+			default:
+				showMsgBox(a.hwnd, T("Commands"), formatSkillsSummary(), mbOK|mbIconInfo)
 			}
-		case "/exit", "/quit":
-			a.handleAction("close_tab", a.st.Active)
-		case "/save":
-			md := strings.HasSuffix(strings.ToLower(arg), ".md") || arg == ""
-			a.exportCurrentSession(md)
-		case "/model":
-			if arg != "" {
-				idx := a.st.ensureModel(arg)
-				a.st.current().Model = idx
-				a.cfg.Model = a.st.ModelIDs[idx]
-				a.savePrefs()
-				a.showToast(T("Model: ") + a.st.Models[idx])
-			} else {
-				a.openModelsDialog()
-			}
-		case "/auto":
-			a.handleAction("mode", 0)
-		default:
-			showMsgBox(a.hwnd, T("Commands"), T("/model <name>   Switch model\n/clear          Clear session\n/save [.md]     Export session\n/auto           Access mode info\n/exit           Close tab\n\nShortcuts:\nCtrl+N New · Ctrl+W Close · Ctrl+K Search\nCtrl+, Settings · Ctrl+B Sidebar\nCtrl++ / Ctrl+- / Ctrl+0 UI scale\nF11 / Esc Focus Mode"), mbOK|mbIconInfo)
+			return
 		}
-		return
 	}
 
 	if !a.st.activeProviderReady() {
@@ -1458,12 +1506,39 @@ func (a *guiApp) submitInput() {
 		return
 	}
 
+	imgs := append([]string(nil), a.pendingImages...)
+	docs := append([]string(nil), a.pendingDocs...)
+	names := append([]string(nil), a.pendingNames...)
+	a.pendingImages = nil
+	a.pendingDocs = nil
+	a.pendingNames = nil
+	if len(docs) > 0 {
+		if fullText != "" {
+			fullText += "\n\n"
+		}
+		fullText += strings.Join(docs, "\n\n")
+	}
+	if fullText == "" && len(imgs) > 0 {
+		fullText = "Inspect the attached image(s)."
+	}
+	displayUser := v
+	if displayUser == "" {
+		displayUser = "(attachment)"
+	}
+	if len(names) > 0 {
+		displayUser += "\n📎 " + strings.Join(names, ", ")
+	}
+
 	cur := a.st.current()
 	if len(cur.Log) == 0 {
-		cur.Name = sessionTitleFromPrompt(v)
+		titleSrc := v
+		if titleSrc == "" {
+			titleSrc = "Attachment"
+		}
+		cur.Name = sessionTitleFromPrompt(titleSrc)
 	}
 	cur.Log = append(cur.Log, uiMsg{
-		User:     v,
+		User:     displayUser,
 		Agent:    defaultAgents[cur.Agent],
 		Provider: a.st.activeProviderName(),
 		Reply:    T("Working…"),
@@ -1488,7 +1563,7 @@ func (a *guiApp) submitInput() {
 		hist = []message{{Role: "system", Content: instructions + " " + profile}}
 	}
 	startLen := len(hist)
-	hist = append(hist, message{Role: "user", Content: v})
+	hist = append(hist, message{Role: "user", Content: fullText, Images: imgs})
 	disCopy := map[string]bool{}
 	for k, val := range a.st.Disabled {
 		if val {
@@ -1814,6 +1889,42 @@ func (a *guiApp) handleShortcut(vk uintptr) bool {
 	return false
 }
 
+func (a *guiApp) showSlashMenu() {
+	list := allSkills()
+	if len(list) == 0 {
+		return
+	}
+	menu, _, _ := procCreatePopupMenu.Call()
+	if menu == 0 {
+		return
+	}
+	defer procDestroyMenu.Call(menu)
+	for i, sk := range list {
+		label := "/" + sk.Name
+		if !sk.Builtin {
+			label += " [learned]"
+		}
+		if sk.Description != "" {
+			d := sk.Description
+			if len([]rune(d)) > 48 {
+				d = string([]rune(d)[:48]) + "…"
+			}
+			label += "  —  " + d
+		}
+		procAppendMenuW.Call(menu, mfString, uintptr(i+1), uintptr(unsafe.Pointer(u16(label))))
+	}
+	var rc winRect
+	procGetWindowRect.Call(a.edit, uintptr(unsafe.Pointer(&rc)))
+	cmd, _, _ := procTrackPopupMenu.Call(menu, tpmReturnCmd, uintptr(rc.Left), uintptr(rc.Top), 0, a.hwnd, 0)
+	if cmd > 0 && int(cmd-1) < len(list) {
+		txt := "/" + list[int(cmd-1)].Name + " "
+		setWindowText(a.edit, txt)
+		a.st.current().Draft = txt
+		procSendMessageW.Call(a.edit, emSetSel, ^uintptr(0), ^uintptr(0))
+		procSetFocus.Call(a.edit)
+	}
+}
+
 func editWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	a := theGUI
 	if a != nil {
@@ -1831,6 +1942,10 @@ func editWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			}
 		}
 		if msg == wmChar && ((wParam == '\r' && !keyDown(vkShift)) || wParam == 1) {
+			return 0
+		}
+		if msg == wmChar && wParam == '/' && strings.TrimSpace(getWindowText(hwnd)) == "" {
+			a.showSlashMenu()
 			return 0
 		}
 		r, _, _ := procCallWindowProcW.Call(a.origEditWnd, hwnd, uintptr(msg), wParam, lParam)

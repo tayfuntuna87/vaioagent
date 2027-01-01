@@ -619,15 +619,33 @@ function resolveTask(ok){
  draw()
 }
 function send(){
- const v=q.value.trim();if(!v)return q.focus()
+ const v=q.value.trim();if(!v&&!pendingImages.length&&!pendingDocs.length)return q.focus()
+ hideSlashMenu()
  if(v.startsWith('/')){
- const cmd=v.split(' ')[0];fill('')
- if(cmd==='/clear')return panel('clear')
- if(['/exit','/quit'].includes(cmd))return closeTab(state.id)
- return panel(({'/save':'session','/auto':'approval','/model':'model'})[cmd]||'commands')}
+ const spIdx=v.indexOf(' ')
+ const cmd=spIdx>=0?v.slice(0,spIdx):v
+ const rest=spIdx>=0?v.slice(spIdx+1).trim():''
+ if(cmd==='/clear'){fill('');return panel('clear')}
+ if(['/exit','/quit'].includes(cmd)){fill('');return closeTab(state.id)}
+ if(['/save','/auto','/model'].includes(cmd)){fill('');return panel(({'/save':'session','/auto':'approval','/model':'model'})[cmd])}
+ if(cmd==='/skills'){fill('');if(live)loadSkills();return panel('skills')}
+ if(cmd==='/learn'&&live){
+  const nm=rest.split(' ')[0]||'',pr=rest.slice(nm.length).trim()
+  if(!nm||!pr){toast('Usage: /learn <name> <instructions>');return}
+  fill('')
+  api({action:'save_skill',skillName:nm,skillDesc:'',skillPrompt:pr}).then(r=>{if(r&&Array.isArray(r.skills))skillsList=r.skills;toast('Learned /'+nm.replace(/^\/+/,''))}).catch(e=>toast(e.message))
+  return
+ }
+ const skMatch=skillsList.find(x=>x.prompt&&('/'+x.name)===cmd.toLowerCase())
+ if(!skMatch){fill('');return panel('commands')}
+ }
  if(s.log.at(-1)?.pending)return toast(t('answerPending'))
  const agentNames=t('agentNames')
- let m={user:v+(s.files.length?'\n📎 '+s.files.join(', '):''),agent:agentNames[s.agent],reply:t('previewReply')}
+ let attachNote=''
+ if(pendingImages.length||pendingDocs.length){
+  attachNote='\n📎 '+pendingImages.map(x=>x.name).concat(pendingDocs.map(x=>x.name)).join(', ')
+ }
+ let m={user:v+attachNote,agent:agentNames[s.agent],reply:t('previewReply')}
  if(live)return executeTask(v)
  if(!s.log.length)s.name=v.slice(0,42)
  s.steps=0
@@ -722,14 +740,75 @@ function panel(id){
  case 'clear':x=item(t('clearThisSession'),t('historyWillClear'),'s.sid=crypto.getRandomValues(new Uint32Array(4)).join("-");s.log=[];s.steps=0;s.name=t("newSession");done()');break
  case 'workspace':if(live){x='<div class=row><input id=cwdInput style="margin:0" value="'+esc(cwd)+'"><button class=primary onclick="changeCwd()">Change</button></div><small>'+esc(t('workspaceHint'))+'</small>';break}x='<small>'+esc(t('demoProjectName'))+'</small><input id=project maxlength=24 value="'+esc(s.folder)+'"><button class=primary onclick="s.folder=$(\'project\').value.trim()||(live?cwd:s.folder);done()">'+esc(t('save'))+'</button>';break
  case 'approval':x='<p>'+esc(t('approvalEnabled'))+'</p><small>'+esc(t('approvalDesc'))+'</small>';break
- case 'commands':x='<small>'+esc(t('commandsHint'))+'</small>'+['/model','/auto','/clear','/save','/exit'].map((c,i)=>item(c,t('cmdDescs')[i],'fill("'+c+'");send()')).join('');break
+ case 'commands':x='<small>'+esc(t('commandsHint'))+'</small>'+skillsList.map(sk=>item('/'+sk.name+(sk.builtin?'':' · learned'),sk.description,'fill("/'+sk.name+' ");d.close();q.focus()')).join('');break
+ case 'skills':x='<small>Type / in the chat box to pick any skill, or teach Vaio naturally ("bu işlemi /örnek olarak öğren").</small>'+skillsList.map(sk=>sk.builtin?item('/'+sk.name,sk.description,'fill("/'+sk.name+' ");d.close();q.focus()'):'<div class=row>'+item('/'+sk.name+' · learned',sk.description,'fill("/'+sk.name+' ");d.close();q.focus()')+'<button title="Delete" onclick="delSkill('+esc(JSON.stringify(sk.name))+')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button></div>').join('')+'<div class=providerbox style="margin-top:12px"><strong>Add / Learn Skill</strong><input id=skName placeholder="name (e.g. deploy)"><input id=skDesc placeholder="Short description"><input id=skPrompt placeholder="Instructions when /name is invoked"><button class=primary onclick="addSkillFromPanel()">Save Skill</button></div>';break
  default:x=state.disabled.includes(1)?t('toolDisabled'):'<pre>'+esc(state.files[id])+'</pre>'+item(t('previewDownload'),id,'download($("title").textContent,state.files[$("title").textContent])')
  }
  $('content').innerHTML=x;document.body.classList.remove('mobile');if(!d.open)d.showModal()
 }
-q.oninput=()=>{s.draft=q.value;persist()}
-q.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}}
-$('upload').onchange=e=>{s.files.push(...Array.from(e.target.files,f=>f.name));e.target.value='';draw();toast(t('fileAddedDemo'))}
+let skillsList=[
+ {name:'goal',description:'Thorough mode — do not stop until the goal is fully achieved',prompt:'GOAL MODE',builtin:true},
+ {name:'learn',description:'Teach Vaio a new /skill (usage: /learn name instructions)',builtin:true},
+ {name:'skills',description:'List all built-in and learned skills',builtin:true},
+ {name:'model',description:'Switch model',builtin:true},
+ {name:'clear',description:'Clear current session',builtin:true},
+ {name:'save',description:'Export session to Markdown/JSON',builtin:true},
+ {name:'auto',description:'Full access mode info',builtin:true},
+ {name:'exit',description:'Close tab',builtin:true}
+]
+let pendingImages=[],pendingDocs=[]
+async function loadSkills(){
+ if(!live)return
+ try{const r=await api({action:'skills'});if(r&&Array.isArray(r.skills))skillsList=r.skills}catch{}
+}
+async function addSkillFromPanel(){
+ const n=($('skName')?.value||'').trim(),ds=($('skDesc')?.value||'').trim(),pr=($('skPrompt')?.value||'').trim()
+ if(!n||!pr){toast('Name and instructions required');return}
+ try{const r=await api({action:'save_skill',skillName:n,skillDesc:ds,skillPrompt:pr});if(r&&Array.isArray(r.skills))skillsList=r.skills;panel('skills');toast('Saved /'+n.replace(/^\/+/,''))}catch(e){toast(e.message)}
+}
+async function delSkill(name){
+ try{const r=await api({action:'del_skill',skillName:name});if(r&&Array.isArray(r.skills))skillsList=r.skills;panel('skills');toast('Removed /'+name)}catch(e){toast(e.message)}
+}
+function hideSlashMenu(){const m=document.getElementById('slashMenu');if(m)m.remove()}
+function updateSlashMenu(){
+ const v=q.value
+ if(!v.startsWith('/')||v.includes('\n')){hideSlashMenu();return}
+ const spIdx=v.indexOf(' ')
+ if(spIdx>=0){hideSlashMenu();return}
+ const pref=v.slice(1).toLowerCase()
+ const hits=skillsList.filter(sk=>!pref||sk.name.toLowerCase().includes(pref)||(sk.description||'').toLowerCase().includes(pref))
+ if(!hits.length){hideSlashMenu();return}
+ let m=document.getElementById('slashMenu')
+ if(!m){
+  m=document.createElement('div');m.id='slashMenu'
+  m.style.cssText='position:fixed;z-index:50;max-height:220px;overflow:auto;background:#1e1a2e;border:1px solid #4d416d;border-radius:10px;padding:4px;box-shadow:0 8px 24px rgba(0,0,0,.45);min-width:260px'
+  document.body.appendChild(m)
+ }
+ const r=q.getBoundingClientRect()
+ m.style.left=Math.max(8,r.left)+'px'
+ m.style.bottom=Math.max(8,window.innerHeight-r.top+8)+'px'
+ m.style.maxWidth=Math.min(460,window.innerWidth-16)+'px'
+ m.innerHTML=hits.map(sk=>'<button style="display:flex;width:100%;text-align:left;gap:8px;padding:6px 10px;border:0;border-radius:7px;background:transparent;color:#eeecf8;cursor:pointer;font-size:13px" onmouseover="this.style.background=\'#2e2745\'" onmouseout="this.style.background=\'transparent\'" onclick="pickSlash(\''+esc(sk.name)+'\')"><b style="color:#b78bfa">/'+esc(sk.name)+'</b><span style="color:#a09bb8;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(sk.description||'')+'</span></button>').join('')
+}
+function pickSlash(name){q.value='/'+name+' ';s.draft=q.value;hideSlashMenu();q.focus()}
+q.oninput=()=>{s.draft=q.value;persist();updateSlashMenu()}
+q.onkeydown=e=>{if(e.key==='Escape'){hideSlashMenu();return}if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}}
+$('upload').onchange=async e=>{
+ const files=Array.from(e.target.files||[])
+ e.target.value=''
+ if(!live){s.files.push(...files.map(f=>f.name));draw();toast(t('fileAddedDemo'));return}
+ for(const f of files){
+  if(f.type&&f.type.startsWith('image/')){
+   if(f.size>6*1024*1024){toast('Image too large (max 6 MB): '+f.name);continue}
+   await new Promise(res=>{const fr=new FileReader();fr.onload=()=>{pendingImages.push({name:f.name,url:fr.result});s.files.push(f.name);res()};fr.onerror=res;fr.readAsDataURL(f)})
+  }else{
+   if(f.size>512*1024){toast('File too large (max 512 KB): '+f.name);continue}
+   await new Promise(res=>{const fr=new FileReader();fr.onload=()=>{pendingDocs.push({name:f.name,text:String(fr.result||'')});s.files.push(f.name);res()};fr.onerror=res;fr.readAsText(f)})
+  }
+ }
+ draw()
+ toast('Attached: '+files.map(f=>f.name).join(', '))
+}
 document.onkeydown=e=>{if(e.key==='F11'){e.preventDefault();toggleFocusMode();return}if(!d.open&&(e.key==='PageUp'||e.key==='PageDown')){e.preventDefault();const st=$('stage');if(st)st.scrollBy({top:(e.key==='PageUp'?-1:1)*Math.max(160,Math.round(st.clientHeight*0.85)),behavior:'smooth'});return}if(!d.open&&e.ctrlKey&&(e.key==='Home'||e.key==='End')){e.preventDefault();const st=$('stage');if(st)st.scrollTop=e.key==='Home'?0:st.scrollHeight;return}if(e.ctrlKey&&['k','n'].includes(e.key)){e.preventDefault();e.key==='k'?panel('search'):fresh()}if(e.ctrlKey&&['+','='].includes(e.key)){e.preventDefault();adjustZoom(10)}if(e.ctrlKey&&e.key==='-'){e.preventDefault();adjustZoom(-10)}if(e.ctrlKey&&e.key==='0'){e.preventDefault();adjustZoom(0,true)}if(e.key==='Escape'){document.body.classList.remove('mobile','focus');document.getElementById('session-menu')?.remove()}}
 d.onclick=e=>{if(e.target===d&&e.clientX<d.getBoundingClientRect().left||e.target===d&&e.clientX>d.getBoundingClientRect().right)d.close()}
 
@@ -819,17 +898,26 @@ async function executeTask(v){
  if(working)return toast(t('busy'))
  working=true
  const target=s
- if(!s.log.length)s.name=v.slice(0,42)
- const m={user:v,agent:t('agentNames')[s.agent],provider:providerLabel(curId),reply:t('working')}
+ const imgs=pendingImages.map(x=>x.url),docs=pendingDocs.slice(),imgNames=pendingImages.map(x=>x.name)
+ pendingImages=[];pendingDocs=[];s.files=[]
+ let fullText=v
+ if(docs.length){
+  fullText=(fullText?fullText+'\n\n':'')+docs.map(dc=>'[Attached document: '+dc.name+']\n```\n'+dc.text.slice(0,24000)+'\n```').join('\n\n')
+ }
+ if(!fullText&&imgs.length)fullText='Inspect the attached image(s).'
+ const displayUser=(v||'(attachment)')+(imgNames.length||docs.length?'\n📎 '+imgNames.concat(docs.map(dc=>dc.name)).join(', '):'')
+ if(!s.log.length)s.name=(v||'Attachment').slice(0,42)
+ const m={user:displayUser,agent:t('agentNames')[s.agent],provider:providerLabel(curId),reply:t('working')}
  s.log.push(m);s.draft='';s.steps=0;draw()
  clearInterval(progTimer)
  progTimer=setInterval(async()=>{
   try{const pr=await api({action:'progress'});if(pr&&pr.text&&working){m.reply=pr.text;draw()}}catch{}
  },650)
  try{
- const data=await api({action:'chat',session:target.sid,model:modelIDs[target.model],maxSteps:state.maxSteps||100,text:v,profile:t('agentNames')[target.agent]+' Reply in '+langMeta().ai+' unless the user writes in another language. '+state.memory,disabled:state.disabled.map(i=>typeof i==='number'?tools[i]:i)})
+ const data=await api({action:'chat',session:target.sid,model:modelIDs[target.model],maxSteps:state.maxSteps||100,text:fullText,images:imgs,profile:t('agentNames')[target.agent]+' Reply in '+langMeta().ai+' unless the user writes in another language. '+state.memory,disabled:state.disabled.map(i=>typeof i==='number'?tools[i]:i)})
  m.reply=(data.calls.length?data.calls.join(' → ')+'\n\n':'')+data.reply
  target.steps=data.calls.length
+ if(data.calls.includes('save_skill'))loadSkills()
  }catch(e){m.reply=t('error')+' · '+e.message}
  finally{clearInterval(progTimer);working=false;draw()}
 }
@@ -840,10 +928,11 @@ async function init(){
  if(ft&&cnt){const zb=document.createElement('span');zb.className='zoombar';zb.innerHTML='<button onclick="adjustZoom(-10)" title="Zoom out">A−</button><button id=zoomPct onclick="adjustZoom(0,true)" title="Reset zoom">100%</button><button onclick="adjustZoom(10)" title="Zoom in">A+</button>';ft.insertBefore(zb,cnt)}
  if(live){
  document.title='Vaio Agent'
- $('btnAttach').hidden=true
+ $('btnAttach').hidden=false
  try{const info=await api({action:'status'});cwd=info.cwd;ready=info.ready;syntheticReady=!!info.synthetic_ready;badge()
  if(syntheticReady)loadSyntheticModels(true)
  loadFreeModels(true)
+ loadSkills()
  if(info.max_steps)state.maxSteps=info.max_steps
  if(!modelIDs.includes(info.model)){models.push(info.model);modelIDs.push(info.model)}
  hydrating=true

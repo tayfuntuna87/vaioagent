@@ -85,6 +85,8 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 
 	type request struct {
 		Action, Key, Model, Text, Session, Profile, CWD string
+		SkillName, SkillDesc, SkillPrompt               string
+		Images                                          []string
 		Disabled                                        []string
 		Items                                           []json.RawMessage
 		Tabs                                            []int
@@ -126,7 +128,7 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 			return
 		}
 		var x request
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&x) != nil {
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 12<<20)).Decode(&x) != nil {
 			http.Error(w, "Invalid request.", 400)
 			return
 		}
@@ -282,6 +284,18 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 				return
 			}
 			answer(map[string]any{"models": list})
+		case "skills":
+			answer(map[string]any{"skills": allSkills()})
+		case "save_skill":
+			sk, err := saveUserSkill(x.SkillName, x.SkillDesc, x.SkillPrompt)
+			if err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			answer(map[string]any{"skill": sk, "skills": allSkills()})
+		case "del_skill":
+			ok := deleteUserSkill(x.SkillName)
+			answer(map[string]any{"ok": ok, "skills": allSkills()})
 		case "free_models":
 			list, err := fetchOpenCodeFreeModels()
 			if err != nil {
@@ -316,9 +330,13 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 				}()
 			}
 		case "chat":
-			if x.Session == "" || len(x.Session) > 80 || strings.TrimSpace(x.Text) == "" {
+			if x.Session == "" || len(x.Session) > 80 || (strings.TrimSpace(x.Text) == "" && len(x.Images) == 0) {
 				http.Error(w, "Message missing.", 400)
 				return
+			}
+			userText := x.Text
+			if exp, _, ok := expandSkillInput(userText); ok {
+				userText = exp
 			}
 			if x.Model != "" {
 				c.Model = x.Model
@@ -347,7 +365,7 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 			}
 			setProgress("Working…")
 			var liveLines []string
-			next, e := turnWithLimit(c, append(h, message{Role: "user", Content: x.Text}), maxSteps, func(step int, desc string) {
+			next, e := turnWithLimit(c, append(h, message{Role: "user", Content: userText, Images: x.Images}), maxSteps, func(step int, desc string) {
 				var joined string
 				liveLines, joined = appendLiveLog(liveLines, desc, 5)
 				setProgress(joined)
