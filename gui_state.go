@@ -79,7 +79,6 @@ type uiState struct {
 	Sidebar      bool
 	CWD          string
 	Ready          bool
-	GeminiReady    bool
 	SyntheticReady bool
 	Working        bool
 	Status       string
@@ -365,7 +364,7 @@ func (st *uiState) ensureModel(id string) int {
 	return len(st.ModelIDs) - 1
 }
 
-func (st *uiState) mergeGeminiModels(list []geminiModelItem) int {
+func (st *uiState) mergeModels(list []modelItem) int {
 	added := 0
 	for _, gm := range list {
 		id := strings.TrimSpace(gm.ID)
@@ -484,9 +483,6 @@ func modelProviderLabel(id string) string {
 	if isSyntheticModel(id) {
 		return "Synthetic"
 	}
-	if isGeminiModel(id) {
-		return "Gemini"
-	}
 	if isFreeOpenCodeModel(id) {
 		return "OpenCode Free"
 	}
@@ -505,9 +501,6 @@ func (st *uiState) activeProviderReady() bool {
 	if isSyntheticModel(id) {
 		return st.SyntheticReady
 	}
-	if isGeminiModel(id) {
-		return st.GeminiReady
-	}
 	if isFreeOpenCodeModel(id) {
 		return true
 	}
@@ -515,7 +508,7 @@ func (st *uiState) activeProviderReady() bool {
 }
 
 func (st *uiState) anyProviderReady() bool {
-	return st.Ready || st.GeminiReady || st.SyntheticReady || len(st.CustomModels) > 0
+	return st.Ready || st.SyntheticReady || len(st.CustomModels) > 0
 }
 
 func (st *uiState) fresh() {

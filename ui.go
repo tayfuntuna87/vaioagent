@@ -148,7 +148,7 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 		switch x.Action {
 		case "status":
 			cwd, _ := os.Getwd()
-			answer(map[string]any{"ready": c.Key != "", "gemini_ready": c.GeminiKey != "", "synthetic_ready": c.SyntheticKey != "", "cwd": cwd, "model": c.Model, "version": appVersion, "max_steps": prefs.MaxSteps})
+			answer(map[string]any{"ready": c.Key != "", "synthetic_ready": c.SyntheticKey != "", "cwd": cwd, "model": c.Model, "version": appVersion, "max_steps": prefs.MaxSteps})
 		case "prefs":
 			answer(prefs)
 		case "save_prefs":
@@ -263,25 +263,6 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 			}
 			c.Key = k
 			answer(map[string]bool{"ready": k != ""})
-		case "gemini_key":
-			k := strings.TrimSpace(x.Key)
-			if k != "" && (len(k) > 4096 || strings.IndexFunc(k, func(r rune) bool { return r < 33 || r > 126 }) >= 0) {
-				http.Error(w, "Invalid API key format.", 400)
-				return
-			}
-			if e := storeGeminiKey(k); e != nil {
-				http.Error(w, "Could not save Gemini key.", 500)
-				return
-			}
-			c.GeminiKey = k
-			answer(map[string]bool{"gemini_ready": k != ""})
-		case "gemini_models":
-			list, err := fetchGeminiModels(c.GeminiKey)
-			if err != nil {
-				http.Error(w, "Gemini models error: "+err.Error(), 502)
-				return
-			}
-			answer(map[string]any{"models": list})
 		case "synthetic_key":
 			k := strings.TrimSpace(x.Key)
 			if k != "" && (len(k) > 4096 || strings.IndexFunc(k, func(r rune) bool { return r < 33 || r > 126 }) >= 0) {
@@ -347,11 +328,7 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 				http.Error(w, "Synthetic API key missing.", 400)
 				return
 			}
-			if !isLocal && !isSyntheticModel(c.Model) && isGeminiModel(c.Model) && c.GeminiKey == "" {
-				http.Error(w, "Gemini API key missing.", 400)
-				return
-			}
-			if !isLocal && !isSyntheticModel(c.Model) && !isGeminiModel(c.Model) && !isFreeOpenCodeModel(c.Model) && c.Key == "" {
+			if !isLocal && !isSyntheticModel(c.Model) && !isFreeOpenCodeModel(c.Model) && c.Key == "" {
 				http.Error(w, "Key or message missing.", 400)
 				return
 			}
@@ -369,8 +346,11 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 				disabled[v] = true
 			}
 			setProgress("Working…")
-			next, e := turnWithLimit(c, append(h, message{Role: "user", Content: x.Text}), maxSteps, func(step int, name string) {
-				setProgress(fmt.Sprintf("Working…  [%d/%d] %s", step, maxSteps, name))
+			var liveLines []string
+			next, e := turnWithLimit(c, append(h, message{Role: "user", Content: x.Text}), maxSteps, func(step int, desc string) {
+				var joined string
+				liveLines, joined = appendLiveLog(liveLines, desc, 5)
+				setProgress(joined)
 			})
 			setProgress("")
 			if e != nil {

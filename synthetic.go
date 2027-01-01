@@ -18,7 +18,7 @@ const (
 	syntheticIDPrefix   = "synthetic/"
 )
 
-var defaultSyntheticModels = []geminiModelItem{
+var defaultSyntheticModels = []modelItem{
 	{ID: "syn:large:text", Name: "Synthetic Large Text"},
 	{ID: "syn:small:text", Name: "Synthetic Small Text"},
 	{ID: "syn:large:vision", Name: "Synthetic Large Vision"},
@@ -68,7 +68,7 @@ func makeSyntheticInternalID(apiID string) string {
 	return syntheticIDPrefix + apiID
 }
 
-func fetchSyntheticModels(apiKey string) ([]geminiModelItem, error) {
+func fetchSyntheticModels(apiKey string) ([]modelItem, error) {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
 		return nil, fmt.Errorf("Synthetic API key missing")
@@ -76,7 +76,7 @@ func fetchSyntheticModels(apiKey string) ([]geminiModelItem, error) {
 	return fetchSyntheticModelsFrom(syntheticModelsAPI, apiKey)
 }
 
-func fetchSyntheticModelsFrom(endpoint, apiKey string) ([]geminiModelItem, error) {
+func fetchSyntheticModelsFrom(endpoint, apiKey string) ([]modelItem, error) {
 	req, err := http.NewRequest("GET", endpoint, nil)
 	if err != nil {
 		return nil, err
@@ -98,7 +98,7 @@ func fetchSyntheticModelsFrom(endpoint, apiKey string) ([]geminiModelItem, error
 	return parseSyntheticModelsJSON(body)
 }
 
-func parseSyntheticModelsJSON(body []byte) ([]geminiModelItem, error) {
+func parseSyntheticModelsJSON(body []byte) ([]modelItem, error) {
 	var raw struct {
 		Data []struct {
 			ID   string `json:"id"`
@@ -108,7 +108,7 @@ func parseSyntheticModelsJSON(body []byte) ([]geminiModelItem, error) {
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, fmt.Errorf("invalid models response")
 	}
-	var out []geminiModelItem
+	var out []modelItem
 	seen := map[string]bool{}
 	syntheticMu.Lock()
 	for _, m := range raw.Data {
@@ -132,7 +132,7 @@ func parseSyntheticModelsJSON(body []byte) ([]geminiModelItem, error) {
 		if name == "" {
 			name = apiID
 		}
-		out = append(out, geminiModelItem{ID: internalID, Name: name})
+		out = append(out, modelItem{ID: internalID, Name: name})
 	}
 	syntheticMu.Unlock()
 	sort.Slice(out, func(i, j int) bool {

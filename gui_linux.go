@@ -98,7 +98,7 @@ type linGUIApp struct {
 	doneCh     chan *linTaskResult
 	updCheckCh chan linUpdateCheckRes
 	updDlCh    chan updateDownloadResult
-	gemModCh   chan linGeminiModelsRes
+	modCh      chan linModelsRes
 	activeSID  string
 
 	// Update dialog state
@@ -144,8 +144,8 @@ type linUpdateCheckRes struct {
 	err  error
 }
 
-type linGeminiModelsRes struct {
-	models []geminiModelItem
+type linModelsRes struct {
+	models []modelItem
 	err    error
 	silent bool
 }
@@ -168,13 +168,9 @@ func runGUI(c config) bool {
 	st := newUIState(cwd, c.Model, prefs)
 	loadSessions(sp, st)
 	st.Ready = c.Key != ""
-	st.GeminiReady = c.GeminiKey != ""
 	st.SyntheticReady = c.SyntheticKey != ""
-	if st.GeminiReady {
-		st.mergeGeminiModels(defaultGeminiModels)
-	}
 	if st.SyntheticReady {
-		st.mergeGeminiModels(defaultSyntheticModels)
+		st.mergeModels(defaultSyntheticModels)
 	}
 	if cur := st.current(); cur != nil && cur.Model < len(st.ModelIDs) {
 		c.Model = st.ModelIDs[cur.Model]
@@ -220,15 +216,12 @@ func runGUI(c config) bool {
 		doneCh:       make(chan *linTaskResult, 4),
 		updCheckCh:   make(chan linUpdateCheckRes, 2),
 		updDlCh:      make(chan updateDownloadResult, 2),
-		gemModCh:     make(chan linGeminiModelsRes, 2),
+		modCh:        make(chan linModelsRes, 2),
 		mdCache:      map[mdCacheKey]mdCacheVal{},
 		dirty:        true,
 	}
 	defer app.fonts.close()
 
-	if st.GeminiReady {
-		app.fetchGeminiModelsAsync(true)
-	}
 	if st.SyntheticReady {
 		app.fetchSyntheticModelsAsync(true)
 	}
@@ -286,15 +279,15 @@ func runGUI(c config) bool {
 				time.Sleep(350 * time.Millisecond)
 				return true
 			}
-		case gm := <-app.gemModCh:
+		case gm := <-app.modCh:
 			if gm.err != nil {
 				if !gm.silent {
-					app.showToast("Gemini: " + gm.err.Error())
+					app.showToast(gm.err.Error())
 				}
 			} else if len(gm.models) > 0 {
-				app.st.mergeGeminiModels(gm.models)
+				app.st.mergeModels(gm.models)
 				if !gm.silent {
-					app.showToast(fmt.Sprintf(T("Gemini models loaded: %d"), len(gm.models)))
+					app.showToast(fmt.Sprintf("Models loaded: %d", len(gm.models)))
 				}
 				app.dirty = true
 			}
@@ -1963,9 +1956,12 @@ func (a *linGUIApp) submitInput() {
 	go func() {
 		sessionID = "vaio-" + sid
 		disabled = disCopy
-		next, err := turnWithLimit(cfg, hist, maxSteps, func(step int, toolName string) {
+		var liveLines []string
+		next, err := turnWithLimit(cfg, hist, maxSteps, func(step int, desc string) {
+			var joined string
+			liveLines, joined = appendLiveLog(liveLines, desc, 5)
 			select {
-			case a.progCh <- fmt.Sprintf(T("Working…  [%d/%d] %s"), step, maxSteps, toolName):
+			case a.progCh <- joined:
 			default:
 			}
 		})
