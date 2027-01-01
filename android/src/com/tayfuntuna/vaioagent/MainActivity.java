@@ -18,7 +18,12 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.database.Cursor;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
+import android.util.Base64;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -78,7 +83,14 @@ public final class MainActivity extends Activity {
     private TextView sendBtn;
     private TextView modelChip;
     private TextView folderChip;
+    private TextView attachChip;
+    private LinearLayout slashPopup;
     private LinearLayout footerBar;
+
+    private final ArrayList<String> pendingImages = new ArrayList<>();
+    private final ArrayList<String> pendingDocs = new ArrayList<>();
+    private final ArrayList<String> pendingNames = new ArrayList<>();
+    private static final int REQ_PICK_ATTACH = 4103;
 
     // Responsive screen class flags (recomputed on every resize / orientation change)
     private int screenWdp = 400;
@@ -174,6 +186,14 @@ public final class MainActivity extends Activity {
         computeScreenClass();
         buildRootUi();
         renderAll();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (state != null) {
+            renderAll();
+        }
     }
 
     @Override
@@ -350,7 +370,9 @@ public final class MainActivity extends Activity {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override public void afterTextChanged(Editable s) {
-                state.current().draft = s.toString();
+                String txt = s.toString();
+                state.current().draft = txt;
+                updateSlashPopup(txt);
             }
         });
         inputCard.addView(promptInput, new LinearLayout.LayoutParams(
@@ -364,9 +386,16 @@ public final class MainActivity extends Activity {
 
         folderChip = UiKit.makeButton(this, "", false, sp(11.5f), isTinyWidth ? 6 : 9, 4);
         folderChip.setEllipsize(TextUtils.TruncateAt.END);
-        folderChip.setMaxWidth(dp(isTinyWidth ? 95 : 150));
+        folderChip.setMaxWidth(dp(isTinyWidth ? 82 : 135));
         folderChip.setOnClickListener(v -> openFilesDialog());
         inBar.addView(folderChip);
+
+        attachChip = UiKit.makeButton(this, "📎", false, sp(11.5f), isTinyWidth ? 6 : 8, 4);
+        attachChip.setOnClickListener(v -> openAttachPicker());
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.setMarginStart(dp(5));
+        inBar.addView(attachChip, alp);
 
         View spacer = new View(this);
         inBar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
@@ -391,6 +420,17 @@ public final class MainActivity extends Activity {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         int mH = isTinyWidth ? dp(6) : dp(12);
         iclp.setMargins(mH, dp(4), mH, dp(6));
+
+        slashPopup = new LinearLayout(this);
+        slashPopup.setOrientation(LinearLayout.VERTICAL);
+        slashPopup.setBackground(UiKit.roundBox(this, UiKit.COL_SIDE, UiKit.COL_PURPLE, 10));
+        slashPopup.setPadding(dp(6), dp(4), dp(6), dp(4));
+        slashPopup.setVisibility(View.GONE);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.setMargins(mH, 0, mH, 0);
+        mainColumn.addView(slashPopup, slp);
+
         mainColumn.addView(inputCard, iclp);
 
         // Footer bar
@@ -929,7 +969,118 @@ public final class MainActivity extends Activity {
         msb.append(" ▾");
         modelChip.setText(msb);
 
+        if (attachChip != null) {
+            attachChip.setText(pendingNames.isEmpty() ? "📎" : ("📎 " + pendingNames.size()));
+        }
         sendBtn.setText(state.working ? "…" : I18n.t("Send"));
+    }
+
+    private void updateSlashPopup(String txt) {
+        if (slashPopup == null) return;
+        if (txt == null || !txt.startsWith("/") || txt.contains(" ") || txt.contains("\n")) {
+            slashPopup.setVisibility(View.GONE);
+            return;
+        }
+        List<VaioState.Skill> hits = state.filterSkills(txt.substring(1));
+        if (hits.isEmpty()) {
+            slashPopup.setVisibility(View.GONE);
+            return;
+        }
+        slashPopup.removeAllViews();
+        int maxShow = Math.min(6, hits.size());
+        for (int i = 0; i < maxShow; i++) {
+            final VaioState.Skill sk = hits.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(8), dp(6), dp(8), dp(6));
+            TextView nm = new TextView(this);
+            nm.setText("/" + sk.name + (sk.builtin ? "" : " · learned"));
+            nm.setTextColor(UiKit.COL_PURPLE_HI);
+            nm.setTypeface(Typeface.DEFAULT_BOLD);
+            nm.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12));
+            TextView ds = new TextView(this);
+            ds.setText("  " + sk.description);
+            ds.setTextColor(UiKit.COL_DIM);
+            ds.setSingleLine(true);
+            ds.setEllipsize(TextUtils.TruncateAt.END);
+            ds.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11));
+            row.addView(nm);
+            row.addView(ds, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.setOnClickListener(v -> {
+                String insert = "/" + sk.name + " ";
+                promptInput.setText(insert);
+                promptInput.setSelection(insert.length());
+                slashPopup.setVisibility(View.GONE);
+                promptInput.requestFocus();
+            });
+            slashPopup.addView(row);
+        }
+        slashPopup.setVisibility(View.VISIBLE);
+    }
+
+    private void openAttachPicker() {
+        try {
+            Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "text/*", "application/json", "application/pdf", "application/xml"});
+            startActivityForResult(Intent.createChooser(i, "Attach photo or document"), REQ_PICK_ATTACH);
+        } catch (Exception e) {
+            toast("No file picker available");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_PICK_ATTACH || resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        final Uri uri = data.getData();
+        pool.execute(() -> {
+            try {
+                String name = "attachment";
+                Cursor c = getContentResolver().query(uri, null, null, null, null);
+                if (c != null) {
+                    int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                    if (idx >= 0 && c.moveToFirst()) name = c.getString(idx);
+                    c.close();
+                }
+                String mime = getContentResolver().getType(uri);
+                InputStream is = getContentResolver().openInputStream(uri);
+                if (is == null) return;
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int r;
+                int limit = (mime != null && mime.startsWith("image/")) ? (6 * 1024 * 1024) : (512 * 1024);
+                while (baos.size() < limit && (r = is.read(buf, 0, Math.min(buf.length, limit - baos.size()))) != -1) {
+                    baos.write(buf, 0, r);
+                }
+                is.close();
+                byte[] bytes = baos.toByteArray();
+                final String finalName = name;
+                if (mime != null && mime.startsWith("image/")) {
+                    String dataUrl = "data:" + mime + ";base64," + Base64.encodeToString(bytes, Base64.NO_WRAP);
+                    ui.post(() -> {
+                        pendingImages.add(dataUrl);
+                        pendingNames.add(finalName);
+                        renderInputBar();
+                        toast("Attached image: " + finalName);
+                    });
+                } else {
+                    String txt = new String(bytes, StandardCharsets.UTF_8);
+                    if (txt.length() > 24000) txt = txt.substring(0, 24000) + "\n… [truncated]";
+                    final String docBlock = "[Attached document: " + finalName + "]\n```\n" + txt + "\n```";
+                    ui.post(() -> {
+                        pendingDocs.add(docBlock);
+                        pendingNames.add(finalName);
+                        renderInputBar();
+                        toast("Attached: " + finalName);
+                    });
+                }
+            } catch (Exception e) {
+                ui.post(() -> toast("Attach failed: " + e.getMessage()));
+            }
+        });
     }
 
     private void renderFooter() {
@@ -984,50 +1135,70 @@ public final class MainActivity extends Activity {
 
     private void submitInput() {
         String v = promptInput.getText().toString().trim();
-        if (v.isEmpty()) return;
+        if (v.isEmpty() && pendingImages.isEmpty() && pendingDocs.isEmpty()) return;
+        if (slashPopup != null) slashPopup.setVisibility(View.GONE);
 
+        String fullText = v;
         if (v.startsWith("/")) {
-            promptInput.setText("");
-            state.current().draft = "";
-            String[] parts = v.split("\\s+", 2);
-            String cmd = parts[0];
-            String arg = parts.length > 1 ? parts[1].trim() : "";
-            switch (cmd) {
-                case "/clear":
-                    if (!state.working) {
-                        state.clearSession(state.active);
+            String expanded = state.expandSkillInput(v);
+            if (expanded != null) {
+                fullText = expanded;
+            } else {
+                promptInput.setText("");
+                state.current().draft = "";
+                String[] parts = v.split("\\s+", 2);
+                String cmd = parts[0];
+                String arg = parts.length > 1 ? parts[1].trim() : "";
+                switch (cmd) {
+                    case "/clear":
+                        if (!state.working) {
+                            state.clearSession(state.active);
+                            state.saveSessions();
+                            toast(I18n.t("Session cleared"));
+                            renderAll();
+                        }
+                        break;
+                    case "/exit":
+                    case "/quit":
+                        state.closeTab(state.active);
                         state.saveSessions();
-                        toast(I18n.t("Session cleared"));
                         renderAll();
+                        break;
+                    case "/save":
+                        exportSession(true);
+                        break;
+                    case "/model":
+                        if (!arg.isEmpty()) {
+                            int idx = state.ensureModel(arg);
+                            state.current().model = idx;
+                            state.savePrefs();
+                            renderAll();
+                        } else {
+                            openModelsDialog();
+                        }
+                        break;
+                    case "/skills":
+                        showInfoDialog("Skills", state.formatSkillsSummary());
+                        break;
+                    case "/learn": {
+                        String[] lp = arg.split("\\s+", 2);
+                        if (lp.length < 2) {
+                            toast("Usage: /learn <name> <instructions>");
+                        } else {
+                            VaioState.Skill sk = state.saveSkill(lp[0], "", lp[1]);
+                            toast(sk != null ? ("Learned /" + sk.name) : "Invalid skill");
+                        }
+                        break;
                     }
-                    break;
-                case "/exit":
-                case "/quit":
-                    state.closeTab(state.active);
-                    state.saveSessions();
-                    renderAll();
-                    break;
-                case "/save":
-                    exportSession(true);
-                    break;
-                case "/model":
-                    if (!arg.isEmpty()) {
-                        int idx = state.ensureModel(arg);
-                        state.current().model = idx;
-                        state.savePrefs();
-                        renderAll();
-                    } else {
-                        openModelsDialog();
-                    }
-                    break;
-                case "/auto":
-                    showInfoDialog(I18n.t("Full access"), "Full access enabled (unattended tool execution).");
-                    break;
-                default:
-                    showInfoDialog("Commands", "/model <name>  Switch model\n/clear  Clear session\n/save  Export Markdown\n/auto  Access mode info\n/exit  Close tab");
-                    break;
+                    case "/auto":
+                        showInfoDialog(I18n.t("Full access"), "Full access enabled (unattended tool execution).");
+                        break;
+                    default:
+                        showInfoDialog("Commands & Skills", state.formatSkillsSummary());
+                        break;
+                }
+                return;
             }
-            return;
         }
 
         if (!state.activeProviderReady()) {
@@ -1039,12 +1210,36 @@ public final class MainActivity extends Activity {
             return;
         }
 
+        final ArrayList<String> imgsCopy = new ArrayList<>(pendingImages);
+        final ArrayList<String> docsCopy = new ArrayList<>(pendingDocs);
+        final ArrayList<String> namesCopy = new ArrayList<>(pendingNames);
+        pendingImages.clear();
+        pendingDocs.clear();
+        pendingNames.clear();
+
+        if (!docsCopy.isEmpty()) {
+            StringBuilder sb = new StringBuilder(fullText);
+            if (sb.length() > 0) sb.append("\n\n");
+            for (int i = 0; i < docsCopy.size(); i++) {
+                if (i > 0) sb.append("\n\n");
+                sb.append(docsCopy.get(i));
+            }
+            fullText = sb.toString();
+        }
+        if (fullText.isEmpty() && !imgsCopy.isEmpty()) {
+            fullText = "Inspect the attached image(s).";
+        }
+        String displayUser = v.isEmpty() ? "(attachment)" : v;
+        if (!namesCopy.isEmpty()) {
+            displayUser += "\n📎 " + TextUtils.join(", ", namesCopy);
+        }
+
         VaioState.Session cur = state.current();
         if (cur.log.isEmpty()) {
-            cur.name = VaioState.titleFromPrompt(v);
+            cur.name = VaioState.titleFromPrompt(v.isEmpty() ? "Attachment" : v);
         }
         VaioState.UiMsg msg = new VaioState.UiMsg();
-        msg.user = v;
+        msg.user = displayUser;
         msg.agent = VaioState.AGENTS[cur.agent];
         msg.provider = state.activeProviderName();
         msg.reply = I18n.t("Working…");
@@ -1078,7 +1273,12 @@ public final class MainActivity extends Activity {
             }
             JSONObject usr = new JSONObject();
             usr.put("role", "user");
-            usr.put("content", v);
+            usr.put("content", fullText);
+            if (!imgsCopy.isEmpty()) {
+                JSONArray ia = new JSONArray();
+                for (String im : imgsCopy) ia.put(im);
+                usr.put("images", ia);
+            }
             histCopy.put(usr);
         } catch (Exception e) {
             state.working = false;
@@ -1086,10 +1286,15 @@ public final class MainActivity extends Activity {
         }
         final JSONArray reqHist = histCopy;
         final ArrayList<String> liveLog = new ArrayList<>();
+        AgentService.startWork(getApplicationContext(), "Running task in background…");
 
         pool.execute(() -> {
             AgentEngine.TurnResult res = AgentEngine.runTurn(
                 apiKey, synKey, modelId, sid, cwd, reqHist, maxSteps, disCopy,
+                (name, desc, pr) -> {
+                    VaioState.Skill sk = state.saveSkill(name, desc, pr);
+                    return sk != null ? ("Skill saved as /" + sk.name + " — " + sk.description) : "Tool error: invalid skill";
+                },
                 (step, max, desc) -> ui.post(() -> {
                     if (msgIdx < cur.log.size()) {
                         if (desc != null && !desc.isEmpty()) {
@@ -1101,6 +1306,7 @@ public final class MainActivity extends Activity {
                     }
                 })
             );
+            AgentService.stopWork(getApplicationContext());
             ui.post(() -> {
                 state.working = false;
                 if (msgIdx < cur.log.size()) {

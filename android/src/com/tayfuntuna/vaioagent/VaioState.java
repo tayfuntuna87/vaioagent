@@ -17,7 +17,7 @@ import java.util.Set;
 import java.util.UUID;
 
 public final class VaioState {
-    public static final String APP_VERSION = "1.4.0";
+    public static final String APP_VERSION = "1.5.0";
     public static final String API_BASE = "https://opencode.ai/zen/go/v1";
     public static final String SYNTHETIC_OPENAI_BASE = "https://api.synthetic.new/openai/v1";
     public static final String SYNTHETIC_MODELS_API = "https://api.synthetic.new/openai/v1/models";
@@ -128,6 +128,163 @@ public final class VaioState {
         public String time = "09:00";
     }
 
+    public static final class Skill {
+        public String name = "";
+        public String description = "";
+        public String prompt = "";
+        public boolean builtin = false;
+
+        public Skill(String name, String description, String prompt, boolean builtin) {
+            this.name = name;
+            this.description = description;
+            this.prompt = prompt;
+            this.builtin = builtin;
+        }
+    }
+
+    private final List<Skill> userSkills = new ArrayList<>();
+
+    public static String normalizeSkillName(String name) {
+        if (name == null) return "";
+        String s = name.trim();
+        while (s.startsWith("/")) s = s.substring(1);
+        s = s.replaceAll("\\s+", "-").toLowerCase(java.util.Locale.ROOT);
+        return s;
+    }
+
+    public List<Skill> allSkills() {
+        List<Skill> out = new ArrayList<>();
+        out.add(new Skill("goal", "Thorough mode — do not stop until the goal is fully achieved and verified",
+            "GOAL MODE: Be extra thorough and do not stop until the entire goal is completely achieved and verified. Check edge cases, test your changes, and report the final verified result clearly.", true));
+        out.add(new Skill("learn", "Teach Vaio a new /skill (usage: /learn name instructions)", "", true));
+        out.add(new Skill("skills", "List all built-in and learned skills", "", true));
+        out.add(new Skill("model", "Switch model", "", true));
+        out.add(new Skill("clear", "Clear current session", "", true));
+        out.add(new Skill("save", "Export session to Markdown/JSON", "", true));
+        out.add(new Skill("auto", "Full access mode info", "", true));
+        out.add(new Skill("exit", "Close tab", "", true));
+        synchronized (userSkills) {
+            out.addAll(userSkills);
+        }
+        return out;
+    }
+
+    public List<Skill> filterSkills(String prefix) {
+        String p = normalizeSkillName(prefix);
+        List<Skill> all = allSkills();
+        if (p.isEmpty()) return all;
+        List<Skill> out = new ArrayList<>();
+        for (Skill s : all) {
+            if (s.name.contains(p) || s.description.toLowerCase(java.util.Locale.ROOT).contains(p)) {
+                out.add(s);
+            }
+        }
+        return out;
+    }
+
+    public Skill saveSkill(String name, String desc, String prompt) {
+        String n = normalizeSkillName(name);
+        if (n.isEmpty() || prompt == null || prompt.trim().isEmpty()) return null;
+        String pr = prompt.trim();
+        String ds = (desc == null || desc.trim().isEmpty()) ? pr : desc.trim();
+        if (ds.length() > 64) ds = ds.substring(0, 64) + "…";
+        Skill sk = new Skill(n, ds, pr, false);
+        synchronized (userSkills) {
+            boolean replaced = false;
+            for (int i = 0; i < userSkills.size(); i++) {
+                if (userSkills.get(i).name.equals(n)) {
+                    userSkills.set(i, sk);
+                    replaced = true;
+                    break;
+                }
+            }
+            if (!replaced) userSkills.add(sk);
+            saveSkills();
+        }
+        return sk;
+    }
+
+    public boolean deleteSkill(String name) {
+        String n = normalizeSkillName(name);
+        synchronized (userSkills) {
+            for (int i = 0; i < userSkills.size(); i++) {
+                if (userSkills.get(i).name.equals(n)) {
+                    userSkills.remove(i);
+                    saveSkills();
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    public String expandSkillInput(String input) {
+        if (input == null) return null;
+        String trimmed = input.trim();
+        if (!trimmed.startsWith("/")) return null;
+        int sp = trimmed.indexOf(' ');
+        String first = sp >= 0 ? trimmed.substring(0, sp) : trimmed;
+        String rest = sp >= 0 ? trimmed.substring(sp + 1).trim() : "";
+        String n = normalizeSkillName(first);
+        for (Skill s : allSkills()) {
+            if (s.name.equals(n) && s.prompt != null && !s.prompt.isEmpty()) {
+                return rest.isEmpty() ? s.prompt : (s.prompt + "\n\nUser request:\n" + rest);
+            }
+        }
+        return null;
+    }
+
+    public String formatSkillsSummary() {
+        StringBuilder sb = new StringBuilder("Available skills & commands:\n");
+        for (Skill s : allSkills()) {
+            sb.append("- /").append(s.name).append(s.builtin ? "" : " [learned]")
+              .append(" — ").append(s.description).append('\n');
+        }
+        sb.append("\nTip: Tell Vaio naturally (\"bu işlemi /örnek olarak öğren\") or use /learn <name> <instructions>.");
+        return sb.toString();
+    }
+
+    private void loadSkills() {
+        File f = new File(ctx.getFilesDir(), "skills.json");
+        if (!f.exists()) return;
+        try (FileInputStream fis = new FileInputStream(f)) {
+            byte[] buf = new byte[(int) Math.min(f.length(), 512 * 1024)];
+            int r = fis.read(buf);
+            if (r <= 0) return;
+            JSONArray arr = new JSONArray(new String(buf, 0, r, StandardCharsets.UTF_8));
+            synchronized (userSkills) {
+                userSkills.clear();
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    String n = normalizeSkillName(o.optString("name", ""));
+                    String p = o.optString("prompt", "").trim();
+                    String d = o.optString("description", p).trim();
+                    if (!n.isEmpty() && !p.isEmpty()) {
+                        userSkills.add(new Skill(n, d, p, false));
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void saveSkills() {
+        try {
+            JSONArray arr = new JSONArray();
+            for (Skill s : userSkills) {
+                JSONObject o = new JSONObject();
+                o.put("name", s.name);
+                o.put("description", s.description);
+                o.put("prompt", s.prompt);
+                arr.put(o);
+            }
+            File f = new File(ctx.getFilesDir(), "skills.json");
+            try (FileOutputStream fos = new FileOutputStream(f)) {
+                fos.write(arr.toString(2).getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Exception ignored) {}
+    }
+
     private final Context ctx;
     public final List<Session> items = new ArrayList<>();
     public final List<Integer> tabs = new ArrayList<>();
@@ -165,6 +322,7 @@ public final class VaioState {
         this.cwd = ws.getAbsolutePath();
 
         loadPrefs();
+        loadSkills();
         loadSessions();
         if (items.isEmpty()) {
             Session s = new Session();
