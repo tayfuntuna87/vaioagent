@@ -1,19 +1,24 @@
 package com.tayfuntuna.vaioagent;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -43,6 +48,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
@@ -91,13 +97,73 @@ public final class MainActivity extends Activity {
         buildRootUi();
         renderAll();
 
-        if (state.isGeminiReady()) fetchGeminiModelsAsync(true);
         if (state.isSyntheticReady()) fetchSyntheticModelsAsync(true);
         fetchFreeModelsAsync(true);
 
         if (!state.anyProviderReady()) {
             toast(I18n.t("Enter your OpenCode Go API key to get started."));
             ui.post(this::openSettingsDialog);
+        } else if (!hasStoragePermission()) {
+            ui.post(this::promptStoragePermissionDialog);
+        }
+    }
+
+    private static final int REQ_STORAGE_PERM = 4102;
+
+    private boolean hasStoragePermission() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            return Environment.isExternalStorageManager();
+        }
+        return checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestStoragePermission() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                Intent i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+                i.setData(Uri.parse("package:" + getPackageName()));
+                startActivity(i);
+            } catch (Exception e) {
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                } catch (Exception ex) {
+                    toast("Open Settings → Apps → Vaio Agent → Permissions");
+                }
+            }
+        } else {
+            requestPermissions(new String[]{
+                Manifest.permission.READ_EXTERNAL_STORAGE,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            }, REQ_STORAGE_PERM);
+        }
+    }
+
+    private void promptStoragePermissionDialog() {
+        if (hasStoragePermission()) return;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        TextView desc = new TextView(this);
+        desc.setText("To create folders and read/write files in shared storage (/sdcard), Vaio Agent needs file access permission.");
+        desc.setTextColor(UiKit.COL_TEXT);
+        desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13));
+        box.addView(desc, lpMatch(0, 12));
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        TextView allowBtn = UiKit.makeButton(this, "Grant file access", true, sp(12.5f), 14, 8);
+        row.addView(allowBtn);
+        box.addView(row);
+        AlertDialog dlg = showCardDialog("File access permission", box);
+        allowBtn.setOnClickListener(v -> {
+            dlg.dismiss();
+            requestStoragePermission();
+        });
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_STORAGE_PERM) {
+            toast(hasStoragePermission() ? "File access granted" : "File access denied");
         }
     }
 
@@ -731,11 +797,20 @@ public final class MainActivity extends Activity {
             botCard.setBackground(UiKit.roundBox(this, UiKit.COL_BOT_BG, UiKit.COL_BOT_LINE, 12));
             botCard.setPadding(dp(12), dp(10), dp(12), dp(8));
 
+            boolean isLiveWorking = state.working && msgIdx == cur.log.size() - 1;
             TextView replyTv = new TextView(this);
-            replyTv.setText(m.err ? m.reply : MarkdownFormatter.format(m.reply));
-            replyTv.setTextColor(m.err ? UiKit.COL_RED : UiKit.COL_TEXT);
-            replyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13.5f));
-            replyTv.setLineSpacing(dp(2), 1.05f);
+            if (isLiveWorking) {
+                replyTv.setText(m.reply);
+                replyTv.setTextColor(UiKit.COL_DIM);
+                replyTv.setTypeface(Typeface.MONOSPACE);
+                replyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(10.5f));
+                replyTv.setLineSpacing(dp(1.5f), 1.1f);
+            } else {
+                replyTv.setText(m.err ? m.reply : MarkdownFormatter.format(m.reply));
+                replyTv.setTextColor(m.err ? UiKit.COL_RED : UiKit.COL_TEXT);
+                replyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13.5f));
+                replyTv.setLineSpacing(dp(2), 1.05f);
+            }
             replyTv.setTextIsSelectable(true);
             botCard.addView(replyTv);
 
@@ -982,7 +1057,6 @@ public final class MainActivity extends Activity {
         renderAll();
 
         final String apiKey = state.apiKey;
-        final String gemKey = state.geminiApiKey;
         final String synKey = state.syntheticApiKey;
         final String modelId = (cur.model >= 0 && cur.model < state.modelIds.size())
             ? state.modelIds.get(cur.model) : "deepseek-v4.1-flash";
@@ -1011,13 +1085,18 @@ public final class MainActivity extends Activity {
             return;
         }
         final JSONArray reqHist = histCopy;
+        final ArrayList<String> liveLog = new ArrayList<>();
 
         pool.execute(() -> {
             AgentEngine.TurnResult res = AgentEngine.runTurn(
-                apiKey, gemKey, synKey, modelId, sid, cwd, reqHist, maxSteps, disCopy,
-                (step, max, toolName) -> ui.post(() -> {
+                apiKey, synKey, modelId, sid, cwd, reqHist, maxSteps, disCopy,
+                (step, max, desc) -> ui.post(() -> {
                     if (msgIdx < cur.log.size()) {
-                        cur.log.get(msgIdx).reply = I18n.t("Working…") + "  [" + step + "/" + max + "] " + toolName;
+                        if (desc != null && !desc.isEmpty()) {
+                            liveLog.add(desc);
+                            while (liveLog.size() > 5) liveLog.remove(0);
+                        }
+                        cur.log.get(msgIdx).reply = TextUtils.join("\n", liveLog);
                         renderStage();
                     }
                 })
@@ -1119,26 +1198,6 @@ public final class MainActivity extends Activity {
         if (state.isReady()) keyRow.addView(delKeyBtn);
         box.addView(keyRow, lpMatch(0, 12));
 
-        // Gemini API Key
-        box.addView(sectionLabel(I18n.t("Gemini API Key (Google AI Studio)")));
-        EditText edGemKey = UiKit.makeInput(this, state.isGeminiReady() ? "•••••••• (saved)" : "AIza…", "", sp(13));
-        edGemKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        box.addView(edGemKey, lpMatch(0, 6));
-
-        LinearLayout gemRow = new LinearLayout(this);
-        gemRow.setOrientation(LinearLayout.HORIZONTAL);
-        TextView saveGemBtn = UiKit.makeButton(this, I18n.t("Save key"), true, sp(12), 10, 7);
-        TextView delGemBtn = UiKit.makeButton(this, I18n.t("Remove"), false, sp(12), 8, 7);
-        TextView fetchGemBtn = UiKit.makeButton(this, "↻ " + I18n.t("Fetch Gemini models"), false, sp(11.5f), 8, 7);
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        glp.setMarginEnd(dp(6));
-        gemRow.addView(saveGemBtn, glp);
-        if (state.isGeminiReady()) {
-            gemRow.addView(delGemBtn, glp);
-            gemRow.addView(fetchGemBtn);
-        }
-        box.addView(gemRow, lpMatch(0, 12));
-
         // Synthetic Go API Key
         box.addView(sectionLabel("Synthetic Go • API Key"));
         EditText edSynKey = UiKit.makeInput(this, state.isSyntheticReady() ? "•••••••• (saved)" : "syn_…", "", sp(13));
@@ -1150,12 +1209,21 @@ public final class MainActivity extends Activity {
         TextView saveSynBtn = UiKit.makeButton(this, I18n.t("Save key"), true, sp(12), 10, 7);
         TextView delSynBtn = UiKit.makeButton(this, I18n.t("Remove"), false, sp(12), 8, 7);
         TextView fetchSynBtn = UiKit.makeButton(this, "↻ Synthetic models", false, sp(11.5f), 8, 7);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        glp.setMarginEnd(dp(6));
         synRow.addView(saveSynBtn, glp);
         if (state.isSyntheticReady()) {
             synRow.addView(delSynBtn, glp);
             synRow.addView(fetchSynBtn);
         }
         box.addView(synRow, lpMatch(0, 12));
+
+        // Storage Permission
+        boolean hasPerm = hasStoragePermission();
+        box.addView(sectionLabel("Storage access: " + (hasPerm ? "Granted ✓" : "Required")));
+        TextView permBtn = UiKit.makeButton(this, hasPerm ? "Manage file access" : "Grant file access", !hasPerm, sp(12), 12, 7);
+        permBtn.setOnClickListener(v -> requestStoragePermission());
+        box.addView(permBtn, lpMatch(0, 12));
 
         // Model ID
         VaioState.Session cur = state.current();
@@ -1225,24 +1293,6 @@ public final class MainActivity extends Activity {
             dlg.dismiss();
             renderAll();
         });
-        saveGemBtn.setOnClickListener(v -> {
-            String k = edGemKey.getText().toString().trim();
-            if (k.isEmpty()) return;
-            state.saveGeminiKey(k);
-            state.addDefaultGeminiModels();
-            edGemKey.setText("");
-            toast(I18n.t("Gemini key saved"));
-            fetchGeminiModelsAsync(false);
-            dlg.dismiss();
-            renderAll();
-        });
-        delGemBtn.setOnClickListener(v -> {
-            state.saveGeminiKey("");
-            toast(I18n.t("Gemini key removed"));
-            dlg.dismiss();
-            renderAll();
-        });
-        fetchGemBtn.setOnClickListener(v -> fetchGeminiModelsAsync(false));
         saveSynBtn.setOnClickListener(v -> {
             String k = edSynKey.getText().toString().trim();
             if (k.isEmpty()) return;
@@ -1270,12 +1320,6 @@ public final class MainActivity extends Activity {
         saveAll.setOnClickListener(v -> {
             String k = edKey.getText().toString().trim();
             if (!k.isEmpty()) state.saveKey(k);
-            String gk = edGemKey.getText().toString().trim();
-            if (!gk.isEmpty()) {
-                state.saveGeminiKey(gk);
-                state.addDefaultGeminiModels();
-                fetchGeminiModelsAsync(false);
-            }
             String sk = edSynKey.getText().toString().trim();
             if (!sk.isEmpty()) {
                 state.saveSyntheticKey(sk);
@@ -1438,24 +1482,6 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void fetchGeminiModelsAsync(boolean silent) {
-        if (!state.isGeminiReady()) return;
-        if (!silent) toast(I18n.t("Fetching Gemini models…"));
-        final String k = state.geminiApiKey;
-        pool.execute(() -> {
-            try {
-                List<String[]> list = AgentEngine.fetchGeminiModels(k);
-                ui.post(() -> {
-                    state.mergeModels(list);
-                    if (!silent) toast("Gemini: " + list.size() + " models");
-                    renderInputBar();
-                });
-            } catch (Exception e) {
-                if (!silent) ui.post(() -> toast("Gemini: " + e.getMessage()));
-            }
-        });
-    }
-
     private void fetchSyntheticModelsAsync(boolean silent) {
         if (!state.isSyntheticReady()) return;
         if (!silent) toast(I18n.t("Working…"));
@@ -1494,28 +1520,11 @@ public final class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
 
-        LinearLayout topBtns = new LinearLayout(this);
-        topBtns.setOrientation(isTinyWidth ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         TextView bFree = UiKit.makeButton(this, "↻ " + I18n.t("Fetch Free Models"), false, sp(11.5f), 8, 6);
-        TextView bGem = UiKit.makeButton(this, "↻ " + I18n.t("Fetch Gemini models"), false, sp(11.5f), 8, 6);
-        if (state.isGeminiReady()) {
-            if (isTinyWidth) {
-                topBtns.addView(bGem, lpMatch(0, 6));
-                topBtns.addView(bFree, lpMatch(0, 0));
-            } else {
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                lp.setMarginEnd(dp(6));
-                topBtns.addView(bGem, lp);
-                topBtns.addView(bFree);
-            }
-        } else {
-            topBtns.addView(bFree, lpMatch(0, 0));
-        }
-        box.addView(topBtns, lpMatch(0, 10));
+        box.addView(bFree, lpMatch(0, 10));
 
         AlertDialog dlg = showCardDialog(I18n.t("Model"), box);
         bFree.setOnClickListener(v -> { dlg.dismiss(); fetchFreeModelsAsync(false); });
-        bGem.setOnClickListener(v -> { dlg.dismiss(); fetchGeminiModelsAsync(false); });
         VaioState.Session cur = state.current();
         for (int i = 0; i < state.models.size(); i++) {
             final int idx = i;
@@ -1608,6 +1617,11 @@ public final class MainActivity extends Activity {
     private void openFilesDialog() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
+        boolean hasPerm = hasStoragePermission();
+        box.addView(sectionLabel("Storage access: " + (hasPerm ? "Granted ✓" : "Required")));
+        TextView permBtn = UiKit.makeButton(this, hasPerm ? "Manage file access" : "Grant file access", !hasPerm, sp(12), 12, 7);
+        permBtn.setOnClickListener(v -> requestStoragePermission());
+        box.addView(permBtn, lpMatch(0, 10));
         box.addView(sectionLabel(I18n.t("Working folder")));
         EditText ed = UiKit.makeInput(this, state.cwd, state.cwd, sp(12.5f));
         box.addView(ed, lpMatch(0, 8));

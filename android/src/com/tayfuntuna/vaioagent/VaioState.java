@@ -17,10 +17,8 @@ import java.util.Set;
 import java.util.UUID;
 
 public final class VaioState {
-    public static final String APP_VERSION = "1.3.2";
+    public static final String APP_VERSION = "1.4.0";
     public static final String API_BASE = "https://opencode.ai/zen/go/v1";
-    public static final String GEMINI_OPENAI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai";
-    public static final String GEMINI_MODELS_API = "https://generativelanguage.googleapis.com/v1beta/models";
     public static final String SYNTHETIC_OPENAI_BASE = "https://api.synthetic.new/openai/v1";
     public static final String SYNTHETIC_MODELS_API = "https://api.synthetic.new/openai/v1/models";
     public static final String OPENCODE_ZEN_MODELS_API = "https://opencode.ai/zen/v1/models";
@@ -141,7 +139,6 @@ public final class VaioState {
     public final List<Job> jobs = new ArrayList<>();
 
     public String apiKey = "";
-    public String geminiApiKey = "";
     public String syntheticApiKey = "";
     public String memory = "";
     public String cwd;
@@ -181,16 +178,8 @@ public final class VaioState {
         return apiKey != null && !apiKey.trim().isEmpty();
     }
 
-    public boolean isGeminiReady() {
-        return geminiApiKey != null && !geminiApiKey.trim().isEmpty();
-    }
-
     public boolean isSyntheticReady() {
         return syntheticApiKey != null && !syntheticApiKey.trim().isEmpty();
-    }
-
-    public static boolean isGeminiModel(String id) {
-        return id != null && id.trim().toLowerCase().startsWith("gemini-");
     }
 
     public static boolean isSyntheticModel(String id) {
@@ -201,7 +190,6 @@ public final class VaioState {
 
     public static String modelProviderLabel(String id) {
         if (isSyntheticModel(id)) return "Synthetic";
-        if (isGeminiModel(id)) return "Gemini";
         if (AgentEngine.isFreeOpenCodeModel(id)) return "OpenCode Free";
         return "OpenCode Go";
     }
@@ -219,13 +207,12 @@ public final class VaioState {
     public boolean activeProviderReady() {
         String id = activeModelId();
         if (isSyntheticModel(id)) return isSyntheticReady();
-        if (isGeminiModel(id)) return isGeminiReady();
         if (AgentEngine.isFreeOpenCodeModel(id)) return true;
         return isReady();
     }
 
     public boolean anyProviderReady() {
-        return isReady() || isGeminiReady() || isSyntheticReady();
+        return isReady() || isSyntheticReady();
     }
 
     public void addDefaultSyntheticModels() {
@@ -259,15 +246,6 @@ public final class VaioState {
             }
         }
         return added;
-    }
-
-    public void addDefaultGeminiModels() {
-        List<String[]> defs = new ArrayList<>();
-        defs.add(new String[]{"gemini-4-hydrogen", "Gemini 4 Hydrogen"});
-        defs.add(new String[]{"gemini-4-neon", "Gemini 4 Neon"});
-        defs.add(new String[]{"gemini-4-carbon", "Gemini 4 Carbon"});
-        defs.add(new String[]{"gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"});
-        mergeModels(defs);
     }
 
     public Session current() {
@@ -427,11 +405,6 @@ public final class VaioState {
         sp().edit().putString("api_key", apiKey).apply();
     }
 
-    public void saveGeminiKey(String k) {
-        geminiApiKey = k == null ? "" : k.trim();
-        sp().edit().putString("gemini_api_key", geminiApiKey).apply();
-    }
-
     public void saveSyntheticKey(String k) {
         syntheticApiKey = k == null ? "" : k.trim();
         sp().edit().putString("synthetic_api_key", syntheticApiKey).apply();
@@ -440,9 +413,7 @@ public final class VaioState {
     public void loadPrefs() {
         SharedPreferences p = sp();
         apiKey = p.getString("api_key", "");
-        geminiApiKey = p.getString("gemini_api_key", "");
         syntheticApiKey = p.getString("synthetic_api_key", "");
-        if (isGeminiReady()) addDefaultGeminiModels();
         if (isSyntheticReady()) addDefaultSyntheticModels();
         zoom = Math.max(75, Math.min(175, p.getInt("zoom", 100)));
         maxSteps = Math.max(10, Math.min(200, p.getInt("max_steps", DEFAULT_MAX_STEPS)));
