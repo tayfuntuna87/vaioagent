@@ -712,6 +712,128 @@ func (a *linGUIApp) openToolsModal() {
 	a.modal = m
 }
 
+func (a *linGUIApp) openSkillsModal() {
+	s := a.st.scale
+	edRename := newLinTextEdit("", false, false, T("Rename skill")+" (new name)")
+	selectedOld := ""
+	m := &linModal{
+		title:     T("Skills"),
+		w:         s(540),
+		h:         s(480),
+		kind:      "skills",
+		edits:     []*linTextEdit{edRename},
+		focusEdit: -1,
+	}
+	applyRename := func() {
+		if selectedOld == "" {
+			return
+		}
+		nn := strings.TrimSpace(edRename.String())
+		if nn == "" {
+			return
+		}
+		sk, err := renameUserSkill(selectedOld, nn)
+		if err != nil {
+			a.showToast(err.Error())
+			return
+		}
+		selectedOld = ""
+		edRename.SetText("")
+		m.focusEdit = -1
+		a.showToast("Renamed to /" + sk.Name)
+	}
+	m.submitFn = func(mod *linModal) { applyRename() }
+	m.paintFn = func(mod *linModal, img *image.RGBA, rc linRect, s func(int) int) {
+		pad := s(16)
+		y := rc.T + pad
+		custom := userSkillsList()
+		lDrawStr(img, a.fonts.small, lColDim, "Custom skills (click to use, Rename or Delete):", linRect{rc.L + pad, y, rc.R - pad, y + s(20)}, alignLeft, true)
+		y += s(24)
+		if selectedOld != "" {
+			btnW := s(90)
+			saveRC := linRect{rc.R - pad - btnW, y, rc.R - pad, y + s(30)}
+			edRename.rc = linRect{rc.L + pad, y, saveRC.L - s(8), y + s(30)}
+			edRename.draw(img, a.fonts.body, mod.focusEdit == 0, a.caretOn, true)
+			a.drawModalBtn(mod, img, saveRC, T("Save"), "apply_rename", 0, true, s)
+			y += s(38)
+		} else {
+			edRename.rc = linRect{}
+		}
+		if len(custom) == 0 {
+			lDrawStr(img, a.fonts.small, lColDim, T("No custom skills yet"), linRect{rc.L + pad, y, rc.R - pad, y + s(22)}, alignLeft, true)
+			y += s(30)
+		} else {
+			for i, sk := range custom {
+				if y+s(46) > rc.B-pad {
+					break
+				}
+				delW := s(54)
+				renW := s(72)
+				delRC := linRect{rc.R - pad - delW, y + s(8), rc.R - pad, y + s(38)}
+				renRC := linRect{delRC.L - s(6) - renW, y + s(8), delRC.L - s(6), y + s(38)}
+				itemRC := linRect{rc.L + pad, y, renRC.L - s(6), y + s(46)}
+				a.drawModalListItem(mod, img, itemRC, "/"+sk.Name, sk.Description, "use_custom", i, selectedOld == sk.Name, s)
+				a.drawModalBtn(mod, img, renRC, T("Rename"), "start_rename", i, false, s)
+				a.drawModalBtn(mod, img, delRC, T("Del"), "del_custom", i, false, s)
+				y += s(52)
+			}
+		}
+		y += s(8)
+		if y+s(24) < rc.B-pad {
+			lDrawStr(img, a.fonts.small, lColDim, "Built-in skills (/goal, /learn, /skills…):", linRect{rc.L + pad, y, rc.R - pad, y + s(20)}, alignLeft, true)
+			y += s(24)
+			for i, sk := range builtinSkills() {
+				if y+s(42) > rc.B-pad {
+					break
+				}
+				a.drawModalListItem(mod, img, linRect{rc.L + pad, y, rc.R - pad, y + s(42)}, "/"+sk.Name, sk.Description, "use_builtin", i, false, s)
+				y += s(46)
+			}
+		}
+	}
+	m.clickFn = func(mod *linModal, action string, idx int) {
+		custom := userSkillsList()
+		switch action {
+		case "close":
+			a.modal = nil
+		case "apply_rename":
+			applyRename()
+		case "start_rename":
+			if idx >= 0 && idx < len(custom) {
+				selectedOld = custom[idx].Name
+				edRename.SetText(selectedOld)
+				mod.focusEdit = 0
+			}
+		case "del_custom":
+			if idx >= 0 && idx < len(custom) {
+				nm := custom[idx].Name
+				deleteUserSkill(nm)
+				if selectedOld == nm {
+					selectedOld = ""
+					mod.focusEdit = -1
+				}
+				a.showToast("Removed /" + nm)
+			}
+		case "use_custom":
+			if idx >= 0 && idx < len(custom) {
+				txt := "/" + custom[idx].Name + " "
+				a.inputEdit.SetText(txt)
+				a.st.current().Draft = txt
+				a.modal = nil
+			}
+		case "use_builtin":
+			bs := builtinSkills()
+			if idx >= 0 && idx < len(bs) {
+				txt := "/" + bs[idx].Name + " "
+				a.inputEdit.SetText(txt)
+				a.st.current().Draft = txt
+				a.modal = nil
+			}
+		}
+	}
+	a.modal = m
+}
+
 // ---------- Models Modal ----------
 
 func (a *linGUIApp) openModelsModal() {

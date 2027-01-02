@@ -110,6 +110,7 @@ type linGUIApp struct {
 
 	// Chat text selection & Markdown layout cache
 	chatLines     []chatTextLine
+	chatURLs      []string
 	chatSel       chatSelRange
 	chatSelecting bool
 	mdCache       map[mdCacheKey]mdCacheVal
@@ -1010,6 +1011,7 @@ func (a *linGUIApp) paintSidebar(img *image.RGBA, rc linRect, s func(int) int) {
 		{T("Search  (Ctrl+K)"), "search"},
 		{T("Agents"), "agents"},
 		{T("Tools"), "tools"},
+		{T("Skills"), "skills"},
 		{T("Scheduler"), "scheduler"},
 		{T("Files"), "files"},
 	}
@@ -1382,6 +1384,48 @@ func (a *linGUIApp) paintChat(img *image.RGBA, rc linRect, cur *uiSession, s fun
 		y += s(30) + s(14)
 	}
 
+	// Highlight and make URLs in chat lines clickable with a single click
+	a.chatURLs = a.chatURLs[:0]
+	for _, cl := range a.chatLines {
+		clRC := linRect{cl.x, cl.y, cl.x + cl.w, cl.y + cl.h}
+		if clRC.B < rc.T || clRC.T > rc.B {
+			continue
+		}
+		txt := string(cl.runes)
+		off := 0
+		for off < len(txt) {
+			idx := strings.Index(txt[off:], "http://")
+			idx2 := strings.Index(txt[off:], "https://")
+			if idx2 >= 0 && (idx < 0 || idx2 < idx) {
+				idx = idx2
+			}
+			if idx < 0 {
+				break
+			}
+			start := off + idx
+			end := start
+			for end < len(txt) && !strings.ContainsRune(" \t\r\n<>\"')]}", rune(txt[end])) {
+				end++
+			}
+			rawURL := strings.TrimRight(txt[start:end], ".,;:!?")
+			if len(rawURL) > 10 {
+				x1 := cl.x + lMeasureWidth(cl.face, txt[:start])
+				x2 := cl.x + lMeasureWidth(cl.face, txt[:start+len(rawURL)])
+				if x2 > clRC.R {
+					x2 = clRC.R
+				}
+				uRC := linRect{x1, clRC.T, x2, clRC.B}.intersect(rc)
+				if uRC.W() > 4 && uRC.H() > 4 {
+					lDrawHLine(img, uRC.L, uRC.R, uRC.B-2, lColPurpleHi)
+					urlIdx := len(a.chatURLs)
+					a.chatURLs = append(a.chatURLs, rawURL)
+					a.addHit(uRC, "open_url", urlIdx)
+				}
+			}
+			off = end
+		}
+	}
+
 	// Interactive scrollbar (arrows + track + draggable thumb)
 	if maxScroll > 0 {
 		barW := maxInt(s(14), 12)
@@ -1648,6 +1692,12 @@ func (a *linGUIApp) handleAction(action string, idx int) {
 		a.openModelsModal()
 	case "tools":
 		a.openToolsModal()
+	case "skills":
+		a.openSkillsModal()
+	case "open_url":
+		if idx >= 0 && idx < len(a.chatURLs) {
+			openPage(a.chatURLs[idx])
+		}
 	case "scheduler":
 		a.openSchedulerModal()
 	case "files", "workspace":
@@ -2034,7 +2084,7 @@ func (a *linGUIApp) submitInput() {
 					a.openModelsModal()
 				}
 			case "/skills":
-				a.openInfoModal("Skills", formatSkillsSummary())
+				a.openSkillsModal()
 			case "/learn":
 				nm, pr, _ := strings.Cut(arg, " ")
 				sk, err := saveUserSkill(nm, "", pr)
@@ -2133,7 +2183,7 @@ func (a *linGUIApp) submitInput() {
 		var liveLines []string
 		next, err := turnWithLimit(cfg, hist, maxSteps, func(step int, desc string) {
 			var joined string
-			liveLines, joined = appendLiveLog(liveLines, desc, 5)
+			liveLines, joined = appendLiveLog(liveLines, fmt.Sprintf("#%d %s", step, desc), 5)
 			select {
 			case a.progCh <- joined:
 			default:

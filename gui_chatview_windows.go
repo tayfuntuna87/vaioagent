@@ -93,6 +93,8 @@ func (a *guiApp) createReplyRichEdit(parent uintptr, text string, isErr bool, id
 		procSendMessageW.Call(ed, wmSetFont, a.fBody, 1)
 	} else {
 		procSendMessageW.Call(ed, emSetBkgndColor, 0, colBg)
+		procSendMessageW.Call(ed, emSetEventMask, 0, enmLink)
+		procSendMessageW.Call(ed, emAutoURLDetect, 1, 0)
 	}
 	plain := setRichMarkdown(ed, text, a.st.Zoom, isErr)
 	if cls == "EDIT" {
@@ -635,6 +637,22 @@ func chatViewWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			return 0
 		}
 		return 0
+
+	case wmNotify:
+		if lParam != 0 {
+			var hdr nmHdr
+			procRtlMoveMemory.Call(uintptr(unsafe.Pointer(&hdr)), lParam, unsafe.Sizeof(hdr))
+			if hdr.Code == enLink {
+				var el enLinkMsg
+				procRtlMoveMemory.Call(uintptr(unsafe.Pointer(&el)), lParam, unsafe.Sizeof(el))
+				if el.Msg == wmLButtonUp {
+					if u := strings.TrimSpace(readRichTextRange(el.Nmhdr.HwndFrom, el.Chrg.CpMin, el.Chrg.CpMax)); u != "" {
+						openPage(u)
+						return 1
+					}
+				}
+			}
+		}
 
 	case wmRButtonUp:
 		x, y := loWord(lParam), hiWord(lParam)

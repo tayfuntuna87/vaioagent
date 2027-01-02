@@ -203,6 +203,38 @@ func deleteUserSkill(name string) bool {
 	return false
 }
 
+func renameUserSkill(oldName, newName string) (Skill, error) {
+	oldN := normalizeSkillName(oldName)
+	newN := normalizeSkillName(newName)
+	if oldN == "" || newN == "" {
+		return Skill{}, fmt.Errorf("skill name is required")
+	}
+	for _, b := range builtinSkills() {
+		if b.Name == newN {
+			return Skill{}, fmt.Errorf("/%s is a built-in command", newN)
+		}
+	}
+	skillsMu.Lock()
+	defer skillsMu.Unlock()
+	loadSkillsLocked()
+	idx := -1
+	for i, ex := range userSkills {
+		if ex.Name == oldN {
+			idx = i
+		} else if ex.Name == newN {
+			return Skill{}, fmt.Errorf("skill /%s already exists", newN)
+		}
+	}
+	if idx < 0 {
+		return Skill{}, fmt.Errorf("skill /%s not found", oldN)
+	}
+	userSkills[idx].Name = newN
+	if err := persistSkillsLocked(); err != nil {
+		return Skill{}, err
+	}
+	return userSkills[idx], nil
+}
+
 func filterSkills(prefix string) []Skill {
 	p := normalizeSkillName(prefix)
 	all := allSkills()

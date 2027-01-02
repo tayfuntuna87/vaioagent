@@ -1074,6 +1074,112 @@ func (a *guiApp) openToolsDialog() {
 	})
 }
 
+// ---------- Skills ----------
+
+func (a *guiApp) openSkillsDialog() {
+	var edRename uintptr
+	selectedOld := ""
+	a.runModal(T("Skills"), 520, 460, func(m *modalState) {
+		edRename = m.makeEdit(335, "", 0, 0, 100, 30, esAutoHScroll)
+		procSendMessageW.Call(edRename, emSetCueBanner, 1, uintptr(unsafe.Pointer(u16(T("Rename skill")+"…"))))
+		m.layoutFn = func(m *modalState, cr winRect, s func(int) int32) {
+			procMoveWindow.Call(edRename, uintptr(s(20)), uintptr(s(38)), uintptr(cr.w()-s(122)), uintptr(s(30)), 1)
+		}
+		m.paintFn = func(m *modalState, hdc uintptr, cr winRect, s func(int) int32) {
+			hdr := "Custom skills — click Rename, edit above, then Save:"
+			if selectedOld != "" {
+				hdr = "Renaming /" + selectedOld + " →"
+			}
+			drawStr(hdc, m.app.fSmall, colDim, hdr, winRect{s(20), s(12), cr.Right - s(20), s(34)}, dtLeft|dtVCenter|dtSingleLine)
+			m.drawButton(hdc, winRect{cr.Right - s(94), s(38), cr.Right - s(20), s(68)}, T("Save"), "apply_rename", 0, selectedOld != "", s)
+			y := s(82)
+			custom := userSkillsList()
+			if len(custom) == 0 {
+				drawStr(hdc, m.app.fSmall, colDim, T("No custom skills yet"), winRect{s(20), y, cr.Right - s(20), y + s(26)}, dtLeft|dtVCenter|dtSingleLine)
+				y += s(32)
+			} else {
+				for i, sk := range custom {
+					if y+s(46) > cr.Bottom-s(16) {
+						break
+					}
+					delRC := winRect{cr.Right - s(66), y + s(6), cr.Right - s(20), y + s(38)}
+					renRC := winRect{delRC.Left - s(76), y + s(6), delRC.Left - s(6), y + s(38)}
+					m.drawListItem(hdc, winRect{s(20), y, renRC.Left - s(6), y + s(44)}, "/"+sk.Name, sk.Description, "use_custom", i, selectedOld == sk.Name, s)
+					m.drawButton(hdc, renRC, T("Rename"), "start_rename", i, false, s)
+					m.drawButton(hdc, delRC, T("Del"), "del_custom", i, false, s)
+					y += s(50)
+				}
+			}
+			if y+s(28) < cr.Bottom-s(16) {
+				y += s(4)
+				drawStr(hdc, m.app.fSmall, colDim, "Built-in skills (/goal, /learn, /skills…):", winRect{s(20), y, cr.Right - s(20), y + s(22)}, dtLeft|dtVCenter|dtSingleLine)
+				y += s(26)
+				for i, sk := range builtinSkills() {
+					if y+s(42) > cr.Bottom-s(16) {
+						break
+					}
+					m.drawListItem(hdc, winRect{s(20), y, cr.Right - s(20), y + s(40)}, "/"+sk.Name, sk.Description, "use_builtin", i, false, s)
+					y += s(44)
+				}
+			}
+		}
+		m.clickFn = func(m *modalState, action string, idx int) {
+			custom := userSkillsList()
+			switch action {
+			case "start_rename":
+				if idx >= 0 && idx < len(custom) {
+					selectedOld = custom[idx].Name
+					setWindowText(edRename, selectedOld)
+					procSetFocus.Call(edRename)
+					m.redraw()
+				}
+			case "apply_rename":
+				if selectedOld == "" {
+					return
+				}
+				nn := strings.TrimSpace(getWindowText(edRename))
+				sk, err := renameUserSkill(selectedOld, nn)
+				if err != nil {
+					a.showToast(err.Error())
+					return
+				}
+				selectedOld = ""
+				setWindowText(edRename, "")
+				a.showToast("Renamed to /" + sk.Name)
+				m.redraw()
+			case "del_custom":
+				if idx >= 0 && idx < len(custom) {
+					nm := custom[idx].Name
+					deleteUserSkill(nm)
+					if selectedOld == nm {
+						selectedOld = ""
+						setWindowText(edRename, "")
+					}
+					a.showToast("Removed /" + nm)
+					m.redraw()
+				}
+			case "use_custom":
+				if idx >= 0 && idx < len(custom) {
+					txt := "/" + custom[idx].Name + " "
+					setWindowText(a.edit, txt)
+					a.st.current().Draft = txt
+					m.close()
+					procSetFocus.Call(a.edit)
+				}
+			case "use_builtin":
+				bs := builtinSkills()
+				if idx >= 0 && idx < len(bs) {
+					txt := "/" + bs[idx].Name + " "
+					setWindowText(a.edit, txt)
+					a.st.current().Draft = txt
+					m.close()
+					procSetFocus.Call(a.edit)
+				}
+			}
+		}
+	})
+}
+
 // ---------- Scheduler ----------
 
 func (a *guiApp) openSchedulerDialog() {
