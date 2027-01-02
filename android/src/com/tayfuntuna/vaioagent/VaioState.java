@@ -17,7 +17,7 @@ import java.util.Set;
 import java.util.UUID;
 
 public final class VaioState {
-    public static final String APP_VERSION = "1.5.0";
+    public static final String APP_VERSION = "1.5.1";
     public static final String API_BASE = "https://opencode.ai/zen/go/v1";
     public static final String SYNTHETIC_OPENAI_BASE = "https://api.synthetic.new/openai/v1";
     public static final String SYNTHETIC_MODELS_API = "https://api.synthetic.new/openai/v1/models";
@@ -204,6 +204,12 @@ public final class VaioState {
         return sk;
     }
 
+    public List<Skill> userSkillsList() {
+        synchronized (userSkills) {
+            return new ArrayList<>(userSkills);
+        }
+    }
+
     public boolean deleteSkill(String name) {
         String n = normalizeSkillName(name);
         synchronized (userSkills) {
@@ -216,6 +222,26 @@ public final class VaioState {
             }
         }
         return false;
+    }
+
+    public String renameSkill(String oldName, String newName) {
+        String oldN = normalizeSkillName(oldName);
+        String newN = normalizeSkillName(newName);
+        if (oldN.isEmpty() || newN.isEmpty()) return "Name is required";
+        for (String b : new String[]{"goal", "learn", "skills", "model", "clear", "save", "auto", "exit"}) {
+            if (b.equals(newN)) return "/" + newN + " is a built-in command";
+        }
+        synchronized (userSkills) {
+            int idx = -1;
+            for (int i = 0; i < userSkills.size(); i++) {
+                if (userSkills.get(i).name.equals(oldN)) idx = i;
+                else if (userSkills.get(i).name.equals(newN)) return "/" + newN + " already exists";
+            }
+            if (idx < 0) return "Skill not found";
+            userSkills.get(idx).name = newN;
+            saveSkills();
+            return null;
+        }
     }
 
     public String expandSkillInput(String input) {

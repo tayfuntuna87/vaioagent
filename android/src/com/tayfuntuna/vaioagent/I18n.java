@@ -73,6 +73,8 @@ public final class I18n {
         {"Tools", "工具", "टूल्स", "Herramientas", "Outils", "الأدوات", "টুলস", "Ferramentas", "Инструменты", "Araçlar"},
         {"Scheduler", "计划任务", "शेड्यूलर", "Programador", "Planificateur", "المجدول", "শিডিউলার", "Agendador", "Планировщик", "Zamanlayıcı"},
         {"Files", "文件", "फ़ाइलें", "Archivos", "Fichiers", "الملفات", "ফাইল", "Arquivos", "Файлы", "Dosyalar"},
+        {"Skills", "技能", "कौशल", "Habilidades", "Compétences", "المهارات", "দক্ষতা", "Habilidades", "Навыки", "Yetenekler"},
+        {"No custom skills yet", "暂无自定义技能", "अभी कोई कस्टम कौशल नहीं", "Aún no hay habilidades", "Aucune compétence personnalisée", "لا توجد مهارات مخصصة بعد", "এখনো কোনো কাস্টম দক্ষতা নেই", "Nenhuma habilidade ainda", "Пока нет пользовательских навыков", "Henüz özel yetenek yok"},
         {"Recent sessions", "最近会话", "हालिया सत्र", "Sesiones recientes", "Sessions récentes", "الجلسات الأخيرة", "সাম্প্রতিক সেশন", "Sessões recentes", "Недавние сессии", "Son oturumlar"},
         {"No sessions yet", "暂无会话", "अभी कोई सत्र नहीं", "Aún no hay sesiones", "Aucune session", "لا توجد جلسات بعد", "এখনও কোনো সেশন নেই", "Nenhuma sessão ainda", "Сессий пока нет", "Henüz oturum yok"},
         {"Settings", "设置", "सेटिंग्स", "Ajustes", "Paramètres", "الإعدادات", "সেটিংস", "Configurações", "Настройки", "Ayarlar"},

@@ -9,6 +9,7 @@ import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.text.style.StyleSpan;
 import android.text.style.TypefaceSpan;
+import android.text.style.URLSpan;
 
 public final class MarkdownFormatter {
     private static final int COL_HEADING = Color.parseColor("#EADBFF");
@@ -91,6 +92,47 @@ public final class MarkdownFormatter {
         int i = 0;
         while (i < n) {
             char c = s.charAt(i);
+            if (c == '[') {
+                int closeB = s.indexOf("](", i + 1);
+                if (closeB > i + 1) {
+                    int closeP = s.indexOf(')', closeB + 2);
+                    if (closeP > closeB + 2) {
+                        String label = s.substring(i + 1, closeB);
+                        String url = s.substring(closeB + 2, closeP).trim();
+                        if (url.startsWith("http://") || url.startsWith("https://")) {
+                            int st = out.length();
+                            out.append(label);
+                            int en = out.length();
+                            out.setSpan(new URLSpan(url), st, en, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                            out.setSpan(new ForegroundColorSpan(COL_PURPLE), st, en, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                            i = closeP + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+            if (s.startsWith("https://", i) || s.startsWith("http://", i)) {
+                int end = i;
+                while (end < n) {
+                    char ch = s.charAt(end);
+                    if (Character.isWhitespace(ch) || ch == '<' || ch == '>' || ch == '"' || ch == '\'' || ch == ')' || ch == ']') break;
+                    end++;
+                }
+                String url = s.substring(i, end);
+                while (url.length() > 8 && ".,;:!?".indexOf(url.charAt(url.length() - 1)) >= 0) {
+                    url = url.substring(0, url.length() - 1);
+                    end--;
+                }
+                if (url.length() > 10) {
+                    int st = out.length();
+                    out.append(url);
+                    int en = out.length();
+                    out.setSpan(new URLSpan(url), st, en, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    out.setSpan(new ForegroundColorSpan(COL_PURPLE), st, en, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    i = end;
+                    continue;
+                }
+            }
             if (c == '`') {
                 int end = s.indexOf('`', i + 1);
                 if (end > i) {

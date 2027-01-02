@@ -541,6 +541,7 @@ public final class MainActivity extends Activity {
         addSideNavItem(sc, I18n.t("Search"), this::openSearchDialog);
         addSideNavItem(sc, I18n.t("Agents"), this::openAgentsDialog);
         addSideNavItem(sc, I18n.t("Tools"), this::openToolsDialog);
+        addSideNavItem(sc, I18n.t("Skills"), this::openSkillsDialog);
         addSideNavItem(sc, I18n.t("Scheduler"), this::openSchedulerDialog);
         addSideNavItem(sc, I18n.t("Files"), this::openFilesDialog);
 
@@ -850,6 +851,9 @@ public final class MainActivity extends Activity {
                 replyTv.setTextColor(m.err ? UiKit.COL_RED : UiKit.COL_TEXT);
                 replyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13.5f));
                 replyTv.setLineSpacing(dp(2), 1.05f);
+                replyTv.setLinksClickable(true);
+                replyTv.setLinkTextColor(UiKit.COL_PURPLE_HI);
+                replyTv.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
             }
             replyTv.setTextIsSelectable(true);
             botCard.addView(replyTv);
@@ -1178,7 +1182,7 @@ public final class MainActivity extends Activity {
                         }
                         break;
                     case "/skills":
-                        showInfoDialog("Skills", state.formatSkillsSummary());
+                        openSkillsDialog();
                         break;
                     case "/learn": {
                         String[] lp = arg.split("\\s+", 2);
@@ -1298,7 +1302,7 @@ public final class MainActivity extends Activity {
                 (step, max, desc) -> ui.post(() -> {
                     if (msgIdx < cur.log.size()) {
                         if (desc != null && !desc.isEmpty()) {
-                            liveLog.add(desc);
+                            liveLog.add("#" + step + " " + desc);
                             while (liveLog.size() > 5) liveLog.remove(0);
                         }
                         cur.log.get(msgIdx).reply = TextUtils.join("\n", liveLog);
@@ -1686,6 +1690,91 @@ public final class MainActivity extends Activity {
                 openToolsDialog();
             }), lpMatch(0, 6));
         }
+    }
+
+    private void openSkillsDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+
+        List<VaioState.Skill> custom = state.userSkillsList();
+        box.addView(sectionLabel("Custom skills"));
+        if (custom.isEmpty()) {
+            TextView em = new TextView(this);
+            em.setText(I18n.t("No custom skills yet"));
+            em.setTextColor(UiKit.COL_DIM);
+            em.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12));
+            box.addView(em, lpMatch(0, 10));
+        }
+
+        AlertDialog[] dlgRef = new AlertDialog[1];
+        for (VaioState.Skill sk : custom) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            View item = makeListItem("/" + sk.name, sk.description, false, () -> {
+                String ins = "/" + sk.name + " ";
+                promptInput.setText(ins);
+                promptInput.setSelection(ins.length());
+                if (dlgRef[0] != null) dlgRef[0].dismiss();
+                promptInput.requestFocus();
+            });
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            ilp.setMarginEnd(dp(5));
+            row.addView(item, ilp);
+
+            TextView renBtn = UiKit.makeButton(this, I18n.t("Rename"), false, sp(11), 8, 6);
+            renBtn.setOnClickListener(v -> {
+                if (dlgRef[0] != null) dlgRef[0].dismiss();
+                openRenameSkillDialog(sk.name);
+            });
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.setMarginEnd(dp(4));
+            row.addView(renBtn, rlp);
+
+            TextView delBtn = UiKit.makeButton(this, I18n.t("Del"), false, sp(11), 8, 6);
+            delBtn.setOnClickListener(v -> {
+                state.deleteSkill(sk.name);
+                toast("Removed /" + sk.name);
+                if (dlgRef[0] != null) dlgRef[0].dismiss();
+                openSkillsDialog();
+            });
+            row.addView(delBtn);
+            box.addView(row, lpMatch(0, 6));
+        }
+
+        box.addView(sectionLabel("Built-in skills"), lpMatch(8, 4));
+        for (VaioState.Skill sk : state.allSkills()) {
+            if (!sk.builtin) continue;
+            box.addView(makeListItem("/" + sk.name, sk.description, false, () -> {
+                String ins = "/" + sk.name + " ";
+                promptInput.setText(ins);
+                promptInput.setSelection(ins.length());
+                if (dlgRef[0] != null) dlgRef[0].dismiss();
+                promptInput.requestFocus();
+            }), lpMatch(0, 5));
+        }
+
+        dlgRef[0] = showCardDialog(I18n.t("Skills"), box);
+    }
+
+    private void openRenameSkillDialog(String oldName) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        EditText ed = UiKit.makeInput(this, "New skill name", oldName, sp(13));
+        box.addView(ed, lpMatch(0, 10));
+        TextView saveBtn = UiKit.makeButton(this, I18n.t("Save & Close"), true, sp(12), 12, 8);
+        box.addView(saveBtn);
+        AlertDialog dlg = showCardDialog(I18n.t("Rename") + " /" + oldName, box);
+        saveBtn.setOnClickListener(v -> {
+            String err = state.renameSkill(oldName, ed.getText().toString());
+            if (err != null) {
+                toast(err);
+                return;
+            }
+            toast("Renamed /" + oldName);
+            dlg.dismiss();
+            openSkillsDialog();
+        });
     }
 
     private void fetchSyntheticModelsAsync(boolean silent) {
