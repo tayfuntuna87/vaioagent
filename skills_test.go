@@ -37,7 +37,13 @@ func TestSkillsSaveExpandDelete(t *testing.T) {
 		t.Fatalf("expected /goal built-in expansion, got ok=%v name=%q exp=%q", goalOK, goalName, goalExp)
 	}
 
-	if !deleteUserSkill("örnekişlem") {
+	if _, err := renameUserSkill("örnekişlem", "yeniislem"); err != nil {
+		t.Fatalf("renameUserSkill failed: %v", err)
+	}
+	if _, _, ok := expandSkillInput("/yeniislem"); !ok {
+		t.Fatalf("expected /yeniislem after rename")
+	}
+	if !deleteUserSkill("yeniislem") {
 		t.Fatalf("expected deleteUserSkill to succeed")
 	}
 }

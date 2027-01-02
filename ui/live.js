@@ -14,7 +14,7 @@ const LANGS=[
 ]
 const I18N={
  en:{
-  closePanel:'Close panel',newSession:'New session',search:'Search',agents:'Agents',tools:'Tools',scheduler:'Scheduler',files:'Files',
+  closePanel:'Close panel',newSession:'New session',search:'Search',agents:'Agents',tools:'Tools',skills:'Skills',scheduler:'Scheduler',files:'Files',
   recentSessions:'Recent sessions',settings:'Settings',menu:'Menu',newTab:'New tab',sessionDetails:'Session details',
   heroTitle:'What shall we do today?',preset0:'Inspect project',preset1:'Debug issue',preset2:'Write code',
   taskLabel:'Task',taskPlaceholder:'Write a task or type / for commands',attachFile:'Attach file',workspace:'Workspace',
@@ -373,7 +373,7 @@ const I18N={
   presets:['Изучи структуру проекта и опиши ключевые файлы.','Запусти тесты и найди причину ошибки.','Напиши функцию на Go для сложения двух чисел.']
  },
  tr:{
-  closePanel:'Paneli kapat',newSession:'Yeni oturum',search:'Ara',agents:'Ajanlar',tools:'Araçlar',scheduler:'Zamanlayıcı',files:'Dosyalar',
+  closePanel:'Paneli kapat',newSession:'Yeni oturum',search:'Ara',agents:'Ajanlar',tools:'Araçlar',skills:'Yetenekler',scheduler:'Zamanlayıcı',files:'Dosyalar',
   recentSessions:'Son oturumlar',settings:'Ayarlar',menu:'Menü',newTab:'Yeni sekme',sessionDetails:'Oturum ayrıntıları',
   heroTitle:'Bugün ne yapalım?',preset0:'Projeyi incele',preset1:'Hata ayıkla',preset2:'Kod yaz',
   taskLabel:'Görev',taskPlaceholder:'Bir görev yaz veya / ile komutları gör',attachFile:'Dosya ekle',workspace:'Çalışma alanı',
@@ -442,12 +442,18 @@ function mergeModelList(list){
 }
 const $=id=>document.getElementById(id),esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),q=$('q'),d=$('d'),key='vaio.ui.v1'
 function inlineMd(s){
- return esc(s)
+ let out=esc(s)
   .replace(/`([^`\n]+)`/g,'<code>$1</code>')
   .replace(/\*\*\*([^*\n]+)\*\*\*/g,'<strong><em>$1</em></strong>')
   .replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>')
   .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g,'$1<em>$2</em>')
   .replace(/(^|[^_])_([^_\n]+)_(?!_)/g,'$1<em>$2</em>')
+  .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener noreferrer" style="color:#a78bfa;text-decoration:underline">$1</a>')
+ out=out.replace(/(^|[\s(>])(https?:\/\/[^\s<)"']+)/g,(m,pre,u)=>{
+  const clean=u.replace(/[.,;:!?)]+$/,''),tail=u.slice(clean.length)
+  return pre+'<a href="'+clean+'" target="_blank" rel="noopener noreferrer" style="color:#a78bfa;text-decoration:underline">'+clean+'</a>'+tail
+ })
+ return out
 }
 function renderMd(raw){
  const parts=String(raw||'').split(/(```[\s\S]*?```)/g)
@@ -701,7 +707,7 @@ function changeMaxSteps(delta){
 }
 function panel(id){
  currentPanel=id
- const titles={search:t('search'),agents:t('agents'),tools:t('tools'),scheduler:t('scheduler'),files:t('files'),settings:t('settings'),updates:t('updates'),session:t('sessionDetails'),clear:t('clearHistory'),workspace:t('workspace'),approval:t('approvalTitle'),commands:t('commands'),model:t('model')}
+ const titles={search:t('search'),agents:t('agents'),tools:t('tools'),skills:t('skills'),scheduler:t('scheduler'),files:t('files'),settings:t('settings'),updates:t('updates'),session:t('sessionDetails'),clear:t('clearHistory'),workspace:t('workspace'),approval:t('approvalTitle'),commands:t('commands'),model:t('model')}
  $('title').textContent=titles[id]||id
  let x=''
  switch(id){
@@ -711,14 +717,14 @@ function panel(id){
  case 'tools':x=tools.map((n,i)=>item(n,(state.disabled.includes(i)?t('off'):t('on'))+' · '+t('toolDescs')[i],'state.disabled=state.disabled.includes('+i+')?state.disabled.filter(n=>n!=='+i+'):state.disabled.concat('+i+');persist();panel("tools")')).join('');break
  case 'scheduler':x='<small>'+esc(t('schedulerNote'))+'</small><input id=job placeholder="'+esc(t('jobPlaceholder'))+'"><input type=time id=hour value="09:00"><button class=primary onclick="addJob()">'+esc(t('addPlan'))+'</button>'+state.jobs.map((j,i)=>'<div class=row>'+item(j.v,t('daily')+' · '+j.time+' · '+t('openDraft'),'fill(state.jobs['+i+'].v)')+'<button title="'+esc(t('delete'))+'" onclick="state.jobs.splice('+i+',1);persist();panel(\'scheduler\')">@Trash2</button></div>').join('');break
  case 'files':if(live){x='<small>'+esc(t('workspaceHint'))+'</small><div class=row><input id=cwdInput style="margin:0" value="'+esc(cwd)+'"><button class=primary onclick="changeCwd()">Change</button></div>'+item(t('listFolder'),cwd,'fill('+JSON.stringify(t('listFolderPrompt'))+')');break}x='<small>'+esc(t('demoWorkspace'))+'</small>'+Object.keys(state.files).map(n=>item(n,t('previewDownload'),'panel("'+n+'")')).join('')+item(t('attachFile'),t('attachNameOnly'),'d.close();$("upload").click()');break
- case 'settings':x=providerBox()+'<div class=row style="margin:10px 0"><span class=grow>UI Scale: <b>'+(state.zoom||100)+'%</b></span><button class=border onclick="adjustZoom(-10)">A−</button><button class=border onclick="adjustZoom(0,true)">100%</button><button class=border onclick="adjustZoom(10)">A+</button></div><div class=row style="margin:10px 0"><span class=grow>Max steps: <b>'+(state.maxSteps||100)+'</b></span><button class=border onclick="changeMaxSteps(-5)">−5</button><button class=border onclick="changeMaxSteps(5)">+5</button></div><label for=langPanel>'+esc(t('language'))+'</label><select id=langPanel onchange="setLang(this.value)">'+langOptions()+'</select>'+item(t('checkUpdates'),'GitHub Releases','panel("updates")')+item(t('model'),models[s.model]||models[0],'panel("model")')+item(t('permissions'),t('fullAccess'),'panel("approval")')+item(t('commands'),t('sessionDetails'),'panel("commands")')+'<p>'+esc(t('memory'))+'</p><input id=note placeholder="'+esc(t('memoryPlaceholder'))+'" value="'+esc(state.memory)+'"><div class=row><button class=primary onclick="state.memory=$(\'note\').value;saveLivePrefs();done()">'+esc(t('save'))+'</button><span class=grow></span><small>Vaio Agent • by Tayfun Tuna</small></div>';break
+ case 'settings':x=providerBox()+'<div class=row style="margin:10px 0"><span class=grow>UI Scale: <b>'+(state.zoom||100)+'%</b></span><button class=border onclick="adjustZoom(-10)">A−</button><button class=border onclick="adjustZoom(0,true)">100%</button><button class=border onclick="adjustZoom(10)">A+</button></div><div class=row style="margin:10px 0"><span class=grow>Max steps: <b>'+(state.maxSteps||100)+'</b></span><button class=border onclick="changeMaxSteps(-5)">−5</button><button class=border onclick="changeMaxSteps(5)">+5</button></div><label for=langPanel>'+esc(t('language'))+'</label><select id=langPanel onchange="setLang(this.value)">'+langOptions()+'</select>'+item(t('skills'),'Manage custom /skills','panel("skills")')+item(t('checkUpdates'),'GitHub Releases','panel("updates")')+item(t('model'),models[s.model]||models[0],'panel("model")')+item(t('permissions'),t('fullAccess'),'panel("approval")')+item(t('commands'),t('sessionDetails'),'panel("commands")')+'<p>'+esc(t('memory'))+'</p><input id=note placeholder="'+esc(t('memoryPlaceholder'))+'" value="'+esc(state.memory)+'"><div class=row><button class=primary onclick="state.memory=$(\'note\').value;saveLivePrefs();done()">'+esc(t('save'))+'</button><span class=grow></span><small>Vaio Agent • by Tayfun Tuna</small></div>';break
  case 'updates':x='<div id=updBox><p>'+esc(live?t('checkingUpdates'):t('updateDemo'))+'</p><div class=row><a class=border style="text-decoration:none;padding:7px 12px;border-radius:8px;color:inherit" target=_blank rel=noopener href="https://github.com/tayfuntuna87/vaioagent/releases">'+esc(t('openDownloadPage'))+'</a></div></div>';if(live)setTimeout(runUpdateCheck,10);break
  case 'session':x='<input id=rename value="'+esc(s.name)+'"><button class=primary onclick="s.name=$(\'rename\').value.trim()||s.name;done()">'+esc(t('renameSave'))+'</button>'+item(t('exportMd'),s.log.length+' '+t('msgPairs'),'save(true)')+item(t('exportJson'),t('sessionHistory'),'save(false)')+item(t('clearHistory'),t('thisSessionOnly'),'panel("clear")');break
  case 'clear':x=item(t('clearThisSession'),t('historyWillClear'),'s.sid=crypto.getRandomValues(new Uint32Array(4)).join("-");s.log=[];s.steps=0;s.name=t("newSession");done()');break
  case 'workspace':if(live){x='<div class=row><input id=cwdInput style="margin:0" value="'+esc(cwd)+'"><button class=primary onclick="changeCwd()">Change</button></div><small>'+esc(t('workspaceHint'))+'</small>';break}x='<small>'+esc(t('demoProjectName'))+'</small><input id=project maxlength=24 value="'+esc(s.folder)+'"><button class=primary onclick="s.folder=$(\'project\').value.trim()||(live?cwd:s.folder);done()">'+esc(t('save'))+'</button>';break
  case 'approval':x='<p>'+esc(t('approvalEnabled'))+'</p><small>'+esc(t('approvalDesc'))+'</small>';break
  case 'commands':x='<small>'+esc(t('commandsHint'))+'</small>'+skillsList.map(sk=>item('/'+sk.name+(sk.builtin?'':' · learned'),sk.description,'fill("/'+sk.name+' ");d.close();q.focus()')).join('');break
- case 'skills':x='<small>Type / in the chat box to pick any skill, or teach Vaio naturally ("bu işlemi /örnek olarak öğren").</small>'+skillsList.map(sk=>sk.builtin?item('/'+sk.name,sk.description,'fill("/'+sk.name+' ");d.close();q.focus()'):'<div class=row>'+item('/'+sk.name+' · learned',sk.description,'fill("/'+sk.name+' ");d.close();q.focus()')+'<button title="Delete" onclick="delSkill('+esc(JSON.stringify(sk.name))+')">@Trash2</button></div>').join('')+'<div class=providerbox style="margin-top:12px"><strong>Add / Learn Skill</strong><input id=skName placeholder="name (e.g. deploy)"><input id=skDesc placeholder="Short description"><input id=skPrompt placeholder="Instructions when /name is invoked"><button class=primary onclick="addSkillFromPanel()">Save Skill</button></div>';break
+ case 'skills':x='<small>Type / in the chat box to pick any skill, or teach Vaio naturally ("bu işlemi /örnek olarak öğren").</small>'+skillsList.map(sk=>sk.builtin?item('/'+sk.name,sk.description,'fill("/'+sk.name+' ");d.close();q.focus()'):'<div class=row>'+item('/'+sk.name+' · learned',sk.description,'fill("/'+sk.name+' ");d.close();q.focus()')+'<button class=border title="Rename" onclick="renameSkill('+esc(JSON.stringify(sk.name))+')">Rename</button><button title="Delete" onclick="delSkill('+esc(JSON.stringify(sk.name))+')">@Trash2</button></div>').join('')+'<div class=providerbox style="margin-top:12px"><strong>Add / Learn Skill</strong><input id=skName placeholder="name (e.g. deploy)"><input id=skDesc placeholder="Short description"><input id=skPrompt placeholder="Instructions when /name is invoked"><button class=primary onclick="addSkillFromPanel()">Save Skill</button></div>';break
  default:x=state.disabled.includes(1)?t('toolDisabled'):'<pre>'+esc(state.files[id])+'</pre>'+item(t('previewDownload'),id,'download($("title").textContent,state.files[$("title").textContent])')
  }
  $('content').innerHTML=x;document.body.classList.remove('mobile');if(!d.open)d.showModal()
@@ -745,6 +751,11 @@ async function addSkillFromPanel(){
 }
 async function delSkill(name){
  try{const r=await api({action:'del_skill',skillName:name});if(r&&Array.isArray(r.skills))skillsList=r.skills;panel('skills');toast('Removed /'+name)}catch(e){toast(e.message)}
+}
+async function renameSkill(oldName){
+ const next=prompt('New name for /'+oldName+':',oldName)
+ if(!next||!next.trim()||next.trim()===oldName)return
+ try{const r=await api({action:'rename_skill',skillName:oldName,skillNewName:next.trim()});if(r&&Array.isArray(r.skills))skillsList=r.skills;panel('skills');toast('Renamed to /'+r.skill.name)}catch(e){toast(e.message)}
 }
 function hideSlashMenu(){const m=document.getElementById('slashMenu');if(m)m.remove()}
 function updateSlashMenu(){

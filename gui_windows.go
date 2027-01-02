@@ -691,6 +691,7 @@ func (a *guiApp) paintSidebar(hdc uintptr, rc winRect, s func(int) int32) {
 		{T("Search  (Ctrl+K)"), "search"},
 		{T("Agents"), T("Agents")},
 		{T("Tools"), T("Tools")},
+		{T("Skills"), "skills"},
 		{T("Scheduler"), T("Scheduler")},
 		{T("Files"), T("Files")},
 	}
@@ -1272,6 +1273,8 @@ func (a *guiApp) handleAction(action string, idx int) {
 		a.openModelsDialog()
 	case T("Tools"):
 		a.openToolsDialog()
+	case "skills":
+		a.openSkillsDialog()
 	case T("Scheduler"):
 		a.openSchedulerDialog()
 	case T("Files"), "workspace":
@@ -1479,7 +1482,7 @@ func (a *guiApp) submitInput() {
 					a.openModelsDialog()
 				}
 			case "/skills":
-				showMsgBox(a.hwnd, "Skills", formatSkillsSummary(), mbOK|mbIconInfo)
+				a.openSkillsDialog()
 			case "/learn":
 				nm, pr, _ := strings.Cut(arg, " ")
 				sk, err := saveUserSkill(nm, "", pr)
@@ -1580,7 +1583,7 @@ func (a *guiApp) submitInput() {
 		var liveLines []string
 		next, err := turnWithLimit(cfg, hist, maxSteps, func(step int, desc string) {
 			var joined string
-			liveLines, joined = appendLiveLog(liveLines, desc, 5)
+			liveLines, joined = appendLiveLog(liveLines, fmt.Sprintf("#%d %s", step, desc), 5)
 			a.mu.Lock()
 			a.progText = joined
 			a.mu.Unlock()

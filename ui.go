@@ -85,7 +85,7 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 
 	type request struct {
 		Action, Key, Model, Text, Session, Profile, CWD string
-		SkillName, SkillDesc, SkillPrompt               string
+		SkillName, SkillNewName, SkillDesc, SkillPrompt string
 		Images                                          []string
 		Disabled                                        []string
 		Items                                           []json.RawMessage
@@ -296,6 +296,13 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 		case "del_skill":
 			ok := deleteUserSkill(x.SkillName)
 			answer(map[string]any{"ok": ok, "skills": allSkills()})
+		case "rename_skill":
+			sk, err := renameUserSkill(x.SkillName, x.SkillNewName)
+			if err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			answer(map[string]any{"skill": sk, "skills": allSkills()})
 		case "free_models":
 			list, err := fetchOpenCodeFreeModels()
 			if err != nil {
@@ -367,7 +374,7 @@ func webHandler(addr, token string, c config, store func(string) error) http.Han
 			var liveLines []string
 			next, e := turnWithLimit(c, append(h, message{Role: "user", Content: userText, Images: x.Images}), maxSteps, func(step int, desc string) {
 				var joined string
-				liveLines, joined = appendLiveLog(liveLines, desc, 5)
+				liveLines, joined = appendLiveLog(liveLines, fmt.Sprintf("#%d %s", step, desc), 5)
 				setProgress(joined)
 			})
 			setProgress("")

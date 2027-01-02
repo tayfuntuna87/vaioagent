@@ -266,4 +266,7 @@ var i18nRows = [][10]string{
 	{"Fetch Synthetic models", "获取 Synthetic 模型", "Synthetic मॉडल लाएँ", "Obtener modelos Synthetic", "Charger modèles Synthetic", "جلب نماذج Synthetic", "Synthetic মডেল আনুন", "Buscar modelos Synthetic", "Загрузить Synthetic", "Synthetic modellerini çek"},
 	{"Synthetic key saved", "Synthetic 密钥已保存", "Synthetic कुंजी सहेजी गई", "Clave de Synthetic guardada", "Clé Synthetic enregistrée", "تم حفظ مفتاح Synthetic", "Synthetic কী সংরক্ষিত", "Chave Synthetic salva", "Ключ Synthetic сохранён", "Synthetic anahtarı kaydedildi"},
 	{"Synthetic key removed", "Synthetic 密钥已移除", "Synthetic कुंजी हटाई गई", "Clave de Synthetic eliminada", "Clé Synthetic supprimée", "تمت إزالة مفتاح Synthetic", "Synthetic কী সরানো হয়েছে", "Chave Synthetic removida", "Ключ Synthetic удалён", "Synthetic anahtarı kaldırıldı"},
+	{"Skills", "技能", "कौशल", "Habilidades", "Compétences", "المهارات", "দক্ষতা", "Habilidades", "Навыки", "Yetenekler"},
+	{"Rename skill", "重命名技能", "कौशल का नाम बदलें", "Renombrar habilidad", "Renommer la compétence", "إعادة تسمية المهارة", "দক্ষতার নাম বদলান", "Renomear habilidade", "Переименовать навык", "Yeteneği yeniden adlandır"},
+	{"No custom skills yet", "暂无自定义技能", "अभी कोई कस्टम कौशल नहीं", "Aún no hay habilidades", "Aucune compétence personnalisée", "لا توجد مهارات مخصصة بعد", "এখনো কোনো কাস্টম দক্ষতা নেই", "Nenhuma habilidade ainda", "Пока нет пользовательских навыков", "Henüz özel yetenek yok"},
 }

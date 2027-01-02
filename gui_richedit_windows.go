@@ -14,6 +14,11 @@ const (
 	emReplaceSel    = 0x00C2
 	emExSetSel      = 0x0437
 	emAutoURLDetect = 0x045B
+	emSetEventMask  = 0x0445
+	emGetTextRange  = 0x044B
+	enmLink         = 0x04000000
+	enLink          = 0x070B
+	wmNotify        = 0x004E
 	scfSelection    = 0x0001
 	scfAll          = 0x0004
 
@@ -170,6 +175,43 @@ func setRichMarkdown(hwnd uintptr, src string, zoom int, isErr bool) string {
 	procSendMessageW.Call(hwnd, emSetReadOnly, 1, 0)
 	procSendMessageW.Call(hwnd, emSetSel, 0, 0)
 	return plain
+}
+
+type charRange struct {
+	CpMin int32
+	CpMax int32
+}
+
+type nmHdr struct {
+	HwndFrom uintptr
+	IDFrom   uintptr
+	Code     uint32
+}
+
+type enLinkMsg struct {
+	Nmhdr  nmHdr
+	Msg    uint32
+	WParam uintptr
+	LParam uintptr
+	Chrg   charRange
+}
+
+type textRangeW struct {
+	Chrg      charRange
+	LpstrText *uint16
+}
+
+func readRichTextRange(hwnd uintptr, cpMin, cpMax int32) string {
+	if cpMax <= cpMin || cpMax-cpMin > 2048 {
+		return ""
+	}
+	buf := make([]uint16, cpMax-cpMin+2)
+	tr := textRangeW{
+		Chrg:      charRange{CpMin: cpMin, CpMax: cpMax},
+		LpstrText: &buf[0],
+	}
+	procSendMessageW.Call(hwnd, emGetTextRange, 0, uintptr(unsafe.Pointer(&tr)))
+	return syscall.UTF16ToString(buf)
 }
 
 // Keep unused syscall import guarded if needed in future edits.
